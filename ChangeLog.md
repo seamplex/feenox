@@ -1,6 +1,7 @@
 # Development (current)
 
  * ...
+ * property `eSigmaF` to normalize neutron fluxes to a thermal power level
  * keywords `LIMIT_THREADS` (default) / `DO_NOT_LIMIT_THREADS`
  * override `OMP_NUM_THREADS` to one so OpenBLAS does not launch unnecessary threads ()
  * minor bugfixing
