@@ -10,4 +10,5 @@ BC mirror  mirror
 
 SOLVE_PROBLEM
 
-PRINT keff-2.290323
+INTEGRATE phi1(x) RESULT average_flux
+PRINT abs(keff-2.290323)+abs(average_flux-1)

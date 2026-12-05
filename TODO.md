@@ -12,9 +12,6 @@
    - add tests for inverted and collapsed elements
  * fix the evaluation of space-dependent mechanical volumetric forces
    - add a manufactured or analytically-verifiable regression test
- * correct neutron $S_N$ eigenfunction normalization
-   - define the intended power or fission-source normalization
-   - test it against a benchmark with a known integral
 
 ## P1---known defects and regression coverage
 

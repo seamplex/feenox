@@ -109,6 +109,11 @@ int feenox_problem_parse_time_init_neutron_sn(void) {
 ///va_neutron_sn+keff+desc The effective multiplication factor\ $k_\text{eff}$.
   neutron_sn.keff = feenox_define_variable_get_ptr("keff");
 
+///va_neutron_sn+power+desc Requested total power for criticality eigenfunction normalization when the energy-production cross sections `eSigma_f<group>` are defined.
+///va_neutron_sn+power+desc It must be positive and defaults to one. If `eSigma_f<group>` is not defined, `power` is ignored and the volume-average sum of the scalar group fluxes is normalized to one.
+  neutron_sn.power = feenox_define_variable_get_ptr("power");
+  feenox_var_value(neutron_sn.power) = 1;
+
 ///va_neutron_sn+sn_alpha+desc The stabilization parameter\ $\alpha$ for $S_N$.
   neutron_sn.sn_alpha = feenox_define_variable_get_ptr("sn_alpha");
   feenox_var_value(neutron_sn.sn_alpha) = 0.5;
@@ -386,6 +391,7 @@ int feenox_problem_init_runtime_neutron_sn(void) {
   feenox_check_alloc(neutron_sn.Sigma_t    = calloc(G, sizeof(distribution_t)));
   feenox_check_alloc(neutron_sn.Sigma_a    = calloc(G, sizeof(distribution_t)));
   feenox_check_alloc(neutron_sn.nu_Sigma_f = calloc(G, sizeof(distribution_t)));
+  feenox_check_alloc(neutron_sn.e_Sigma_f  = calloc(G, sizeof(distribution_t)));
   feenox_check_alloc(neutron_sn.S          = calloc(G, sizeof(distribution_t)));
   feenox_check_alloc(neutron_sn.Sigma_s0   = calloc(G, sizeof(distribution_t *)));
   feenox_check_alloc(neutron_sn.Sigma_s1   = calloc(G, sizeof(distribution_t *)));
@@ -412,6 +418,16 @@ int feenox_problem_init_runtime_neutron_sn(void) {
       neutron_sn.has_fission = 1;
       neutron_sn.nu_Sigma_f[g].non_uniform = feenox_depends_on_space(neutron_sn.nu_Sigma_f[g].dependency_variables);
     }  
+    feenox_free(name);
+
+///pr_neutron_sn+eSigma_f<group>+description Product of the energy released per fission, including prompt and delayed contributions, and the macroscopic fission cross section for group `<group>`.
+///pr_neutron_sn+eSigma_f<group>+description If it is defined for fissioning groups, criticality eigenfunctions are normalized so the volume integral of $\sum_g e\Sigma_{f,g}\phi_g$ is equal to `power`.
+    feenox_check_minusone(asprintf(&name, "eSigma_f%d", g+1));
+    feenox_distribution_init(&neutron_sn.e_Sigma_f[g], name);
+    if (neutron_sn.e_Sigma_f[g].defined) {
+      neutron_sn.has_energy_fission = 1;
+      neutron_sn.e_Sigma_f[g].non_uniform = feenox_depends_on_space(neutron_sn.e_Sigma_f[g].dependency_variables);
+    }
     feenox_free(name);
 
     feenox_check_minusone(asprintf(&name, "S%d", g+1));
@@ -452,6 +468,19 @@ int feenox_problem_init_runtime_neutron_sn(void) {
   if (fabs(fission_spectrum_integral-1) > 1e-6) {
     feenox_push_error_message("fission spectrum is not normalized, its integral is %g", fission_spectrum_integral);
     return FEENOX_ERROR;
+  }
+
+  if (neutron_sn.has_sources == 0 && neutron_sn.has_energy_fission) {
+    for (unsigned int g = 0; g < G; g++) {
+      if (neutron_sn.nu_Sigma_f[g].defined != neutron_sn.e_Sigma_f[g].defined) {
+        feenox_push_error_message("power normalization requires both nuSigma_f%d and eSigma_f%d to be defined", g+1, g+1);
+        return FEENOX_ERROR;
+      }
+    }
+    if (!isfinite(feenox_var_value(neutron_sn.power)) || feenox_var_value(neutron_sn.power) <= 0) {
+      feenox_push_error_message("power must be finite and positive for neutron eigenfunction normalization");
+      return FEENOX_ERROR;
+    }
   }
   
   

@@ -53,7 +53,7 @@ struct neutron_sn_t {
   distribution_t *nu_Sigma_f;
 
   // product of energy per fission and fission XS
-//  distribution_t *e_Sigma_f;
+  distribution_t *e_Sigma_f;
   
   // independent neutron source
   distribution_t *S;
@@ -92,6 +92,7 @@ struct neutron_sn_t {
   
   int has_sources;
   int has_fission;
+  int has_energy_fission;
   int space_XS;
 
   // fission spectrum
@@ -104,6 +105,8 @@ struct neutron_sn_t {
 
   // effective multiplication factor
   var_t *keff;
+  // requested power for eigenfunction normalization
+  var_t *power;
   // scalar fluxes (array of G functions)
   function_t **phi;
   
