@@ -178,7 +178,6 @@ int feenox_problem_build_volumetric_gauss_point_mechanical(element_t *e, unsigne
   double wdet = feenox_fem_compute_w_det_at_gauss_integration(e, q, feenox.pde.mesh->integration);
   
   // volumetric forces
-  // TODO: this is wrong! if the forces depend on x we have to evaluate it
   feenox_call(feenox_problem_build_volumetric_forces(e, q, wdet, x));
 
   // elemental stiffness B'*C*B

@@ -10,8 +10,6 @@
  * reject non-finite, zero or negative deformation gradients in non-linear mechanics
    - report the element and Gauss point
    - add tests for inverted and collapsed elements
- * fix the evaluation of space-dependent mechanical volumetric forces
-   - add a manufactured or analytically-verifiable regression test
 
 ## P1---known defects and regression coverage
 
