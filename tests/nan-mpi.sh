@@ -21,9 +21,16 @@ if mpirun -n 2 --map-by :OVERSUBSCRIBE "${feenox}" "${dir}/nan-mpi.fee" >"${stdo
   exit 1
 fi
 
+echo stdout
+cat $stdout
+echo stderr
+cat $stderr
+
 for rank in 0 1; do
   if ! grep -q "\\[${rank}\\] error: NaN or infinite result while evaluating an expression" "${stderr}"; then
     echo "MPI NaN policy did not report rank ${rank}"
     exit 1
   fi
 done
+
+exit 0
