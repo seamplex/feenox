@@ -23,7 +23,7 @@ SOLVE_PROBLEM
 # solve analytical
 VAR Tr'
 tmp(x,Tr') = (-1 + sqrt(1 + 4*1/2*b*(Tl + 1/2*b*Tl^2 - h*(Tr'-Tref)/a * x)))/(b)
-Tr = root(tmp(20,Tr)-Tr, Tr, Tref, Tl)
+Tr = root(tmp(20,Tr)-Tr, Tr, Tref, 1/2*(Tref+Tl))
 temp(x) = tmp(x,Tr)
 
 # extract 1d profile of the numerical solution along z
