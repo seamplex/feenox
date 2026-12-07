@@ -1,0 +1,17 @@
+nearest_node_threshold = 1e-5
+
+READ_MESH issue34-source.vtk DIMENSIONS 3 READ_FIELD f AS f_pointwise
+READ_MESH issue34-target.msh
+
+WRITE_MESH issue34-output.vtk MESH issue34-target.msh f_pointwise
+
+epsilon = 1e-7
+error = abs(f_pointwise(epsilon,   epsilon,   epsilon)   - 1) + \
+        abs(f_pointwise(1+epsilon, epsilon,   epsilon)   - 2) + \
+        abs(f_pointwise(1+epsilon, 1+epsilon, epsilon)   - 4) + \
+        abs(f_pointwise(epsilon,   1+epsilon, epsilon)   - 3) + \
+        abs(f_pointwise(epsilon,   epsilon,   1+epsilon) - 5) + \
+        abs(f_pointwise(1+epsilon, epsilon,   1+epsilon) - 6) + \
+        abs(f_pointwise(1+epsilon, 1+epsilon, 1+epsilon) - 8) + \
+        abs(f_pointwise(epsilon,   1+epsilon, 1+epsilon) - 7)
+PRINT error

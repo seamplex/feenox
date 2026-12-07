@@ -1,10 +1,7 @@
 # Prioritized roadmap
 
-## P0---correctness and error handling
-
 ## P1---known defects and regression coverage
 
- * add a regression test for issue #34 (`hex27` to `hex8` conversion) and close it
  * triage the remaining open issues
    - close issue #6 after verifying the existing GSL CBLAS workaround on Fedora
    - add a `pkg-config` fallback for PETSc on Fedora and resolve issue #5
@@ -104,12 +101,11 @@
  * use the same documentation strategy from `doc/examples` in `tests`
  * write a `README` and an explanation of each test
  * cell-based mesh writes and integrations
- * `FIT` ranges
  * more MPI tests
 
 ## Optimizations
 
- * remove branches (and replace with what?)
+ * remove if/switch branches (and replace with what?)
  * use ad-hoc matrices instead of `gsl_matrix`?
    - have a contiguous array of memory that stores all the per-element matrices in a row-major order
    - access them using macros `dhdx(row,col)`
@@ -169,6 +165,7 @@
 ## Command-line arguments
 
  * list symbols with `-l`
+ * dump an AST of the parsed input in JSON
  
 ## Postprocessing output
 
@@ -186,8 +183,6 @@
  
 # PDEs
 
- * remove the need of needing an explicit `SOLVE_PROBLEM`
-   - detect which variables/functions are PDE outputs and call `solve_problem()` the first time they are needed
  * benchmark MPI (read `.msh` with partitioning info first)
  * glue (mortar)
  * investigate `-mpi_linear_solver_server`

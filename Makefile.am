@@ -43,6 +43,7 @@ TESTS_general = \
         tests/integral.sh \
         tests/lag.sh \
         tests/lebesgue.sh \
+        tests/issue34.sh \
         tests/map-cube.sh \
         tests/mesh.sh \
         tests/materials.sh \

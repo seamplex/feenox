@@ -1,0 +1,4 @@
+READ_MESH issue34-source.msh
+
+f(x,y,z) = 1+x+2*y+4*z
+WRITE_MESH issue34-source.vtk f
