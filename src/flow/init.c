@@ -433,8 +433,10 @@ int feenox_init_special_objects(void) {
   feenox_special_var(mpi_rank) = feenox_get_or_define_variable_get_ptr("mpi_rank");
   feenox_special_var_value(mpi_rank) = 0;
   
-///va+on_nan+desc This should be set to a mask that indicates how to proceed if Not-A-Number signal (such as a division by zero)
-///va+on_nan+desc is generated when evaluating any expression within feenox.
+///va+on_nan+desc Mask that controls how FeenoX handles a NaN or infinite result generated while evaluating an expression.
+///va+on_nan+detail The default value `quit` is zero: report the error and exit with a non-zero status.
+///va+on_nan+detail Set it to `dont_quit` to report the error and continue, `dont_report` to exit without a diagnostic, or `dont_quit + dont_report` to continue silently.
+///va+on_nan+detail In MPI runs, diagnostics include the rank that encountered the non-finite result.
   feenox_special_var(on_nan) = feenox_get_or_define_variable_get_ptr("on_nan");
 
   

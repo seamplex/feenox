@@ -1,0 +1,3 @@
+on_nan = dont_quit + dont_report
+
+PRINT $1

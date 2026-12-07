@@ -47,6 +47,7 @@ TESTS_general = \
         tests/mesh.sh \
         tests/materials.sh \
         tests/moment-of-inertia.sh \
+        tests/nan.sh \
         tests/petsc_options.sh \
         tests/thread-policy.sh \
         tests/point-kinetics.sh \
@@ -61,6 +62,7 @@ TESTS_general = \
 
 TESTS_mpi = \
         tests/hello_mpi.sh \
+        tests/nan-mpi.sh \
         tests/t21.sh
 
 TESTS_laplace = \

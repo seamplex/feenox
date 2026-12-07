@@ -98,20 +98,22 @@ void feenox_runtime_error(void) {
 
 void feenox_nan_error(void) {
 
-  // TODO
-/*  
-  int on_nan = (int)(feenox_value(feenox_special_var(on_nan)));
+  int on_nan = (feenox_special_var(on_nan) != NULL) ? (int)(feenox_special_var_value(on_nan)) : 0;
 
   if (!(on_nan & ON_ERROR_NO_REPORT)) {
-    fprintf(stderr, "error: NaN found\n");
+    feenox_push_error_message("NaN or infinite result while evaluating an expression");
+    feenox_pop_errors();
+  } else {
+    while (feenox.error_level > 0) {
+      feenox_pop_error_message();
+    }
   }
 
   if (!(on_nan & ON_ERROR_NO_QUIT)) {
-    feenox_runtime_error();
+    feenox_polite_exit(EXIT_FAILURE);
   }
-*/
+
   return;
-  
 }
 
 

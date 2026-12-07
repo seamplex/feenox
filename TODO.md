@@ -2,11 +2,6 @@
 
 ## P0---correctness and error handling
 
- * restore effective NaN handling
-   - implement and test the documented `on_nan` behavior
-   - provide clear diagnostics and non-zero termination by default
-   - support explicitly-requested continue and suppress modes
-   - handle MPI consistently
  * reject non-finite, zero or negative deformation gradients in non-linear mechanics
    - report the element and Gauss point
    - add tests for inverted and collapsed elements
