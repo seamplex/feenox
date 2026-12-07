@@ -129,6 +129,8 @@ int feenox_problem_parse_time_init_thermal_hydraulics(void) {
   // so far, the only fluid is liquid water
   thermal_hydraulics.fluid.name = "water-if97";
   thermal_hydraulics.fluid.state_pT = thermal_hydraulics_if97_state_pT;
+  thermal_hydraulics.fluid.saturation = thermal_hydraulics_if97_saturation;
+  thermal_hydraulics.fluid.state_ph = thermal_hydraulics_if97_state_ph;
   thermal_hydraulics.fluid.cp = thermal_hydraulics_if97_cp;
   thermal_hydraulics.fluid.mu = thermal_hydraulics_iapws_mu;
   thermal_hydraulics.fluid.k = thermal_hydraulics_if97_k;

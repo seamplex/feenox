@@ -1,6 +1,6 @@
 /*------------ -------------- -------- --- ----- ---   --       -            -
  *  feenox's routines for thermal-hydraulics: water properties
- *  IAPWS-IF97 region 1 (compressed liquid), region 4 saturation pressure
+ *  IAPWS-IF97 regions 1 (liquid), 2 (vapor), 4 (saturation), and HEM states
  *  IAPWS 2008 viscosity (without critical enhancement), and
  *  IAPWS 2011 thermal conductivity (industrial critical enhancement)
  *
@@ -50,6 +50,13 @@
 #define IF97_R      461.526      // J/(kg K), [1] eq. (1)
 #define IF97_PSTAR1 16.53e6      // Pa, [1] eq. (7)
 #define IF97_TSTAR1 1386.0       // K, [1] eq. (7)
+
+// region 4 coefficients, [1] table 34
+static const double if97_r4_n[10] = {
+   0.11670521452767e4, -0.72421316703206e6, -0.17073846940092e2,
+   0.12020824702470e5, -0.32325550322333e7,  0.14915108613530e2,
+  -0.48232657361591e4,  0.40511340542057e6, -0.23855557567849,
+   0.65017534844798e3 };
 
 // region 1 coefficients and exponents, [1] table 2
 
@@ -133,6 +140,159 @@ th_state_t thermal_hydraulics_if97_state_pT(double p, double T) {
     .h = thermal_hydraulics_if97_h(p, T)
   };
   return state;
+}
+
+// [1] eqs. (15)-(17), tables 10 and 11 (stable vapor, not metastable vapor).
+th_state_t thermal_hydraulics_if97_vapor_state_pT(double p, double T) {
+  static const int J0[9] = {0, 1, -5, -4, -3, -2, -1, 2, 3};
+  static const double n0[9] = {
+    -0.96927686500217e1, 0.10086655968018e2, -0.56087911283020e-2,
+     0.71452738081455e-1, -0.40710498223928, 0.14240819171444e1,
+    -0.43839511319450e1, -0.28408632460772, 0.21268463753307e-1
+  };
+  static const int Ir[43] = {
+    1,1,1,1,1,2,2,2,2,2,3,3,3,3,3,4,4,4,5,6,6,6,7,7,7,
+    8,8,9,10,10,10,16,16,18,20,20,20,21,22,23,24,24,24
+  };
+  static const int J[43] = {
+    0,1,2,3,6,1,2,4,7,36,0,1,3,6,35,1,2,3,7,3,16,35,0,11,25,
+    8,36,13,4,10,14,29,50,57,20,35,48,21,53,39,26,40,58
+  };
+  static const double n[43] = {
+    -0.17731742473213e-2, -0.17834862292358e-1, -0.45996013696365e-1,
+    -0.57581259083432e-1, -0.50325278727930e-1, -0.33032641670203e-4,
+    -0.18948987516315e-3, -0.39392777243355e-2, -0.43797295650573e-1,
+    -0.26674547914087e-4, 0.20481737692309e-7, 0.43870667284435e-6,
+    -0.32277677238570e-4, -0.15033924542148e-2, -0.40668253562649e-1,
+    -0.78847309559367e-9, 0.12790717852285e-7, 0.48225372718507e-6,
+     0.22922076337661e-5, -0.16714766451061e-10, -0.21171472321355e-2,
+    -0.23895741934104e2, -0.59059564324270e-17, -0.12621808899101e-5,
+    -0.38946842435739e-1, 0.11256211360459e-10, -0.82311340897998e1,
+     0.19809712802088e-7, 0.10406965210174e-18, -0.10234747095929e-12,
+    -0.10018179379511e-8, -0.80882908646985e-10, 0.10693031879409,
+    -0.33662250574171, 0.89185845355421e-24, 0.30629316876232e-12,
+    -0.42002467698208e-5, -0.59056029685639e-25, 0.37826947613457e-5,
+    -0.12768608934681e-14, 0.73087610595061e-28, 0.55414715350778e-16,
+    -0.94369707241210e-6
+  };
+  double pi = p/1e6;
+  double tau = 540/T;
+  double g_pi = 1/pi;
+  double g_tau = 0;
+  for (int i = 0; i < 9; i++) {
+    g_tau += n0[i]*J0[i]*gsl_pow_int(tau, J0[i]-1);
+  }
+  for (int i = 0; i < 43; i++) {
+    g_pi += n[i]*Ir[i]*gsl_pow_int(pi, Ir[i]-1)*gsl_pow_int(tau-0.5, J[i]);
+    if (J[i] != 0) {
+      g_tau += n[i]*gsl_pow_int(pi, Ir[i])*J[i]*gsl_pow_int(tau-0.5, J[i]-1);
+    }
+  }
+  th_state_t state = {
+    .p = p,
+    .T = T,
+    .rho = p/(IF97_R*T*pi*g_pi),
+    .h = IF97_R*T*tau*g_tau
+  };
+  return state;
+}
+
+int thermal_hydraulics_if97_saturation(double p, th_saturation_t *saturation) {
+  double p_min = thermal_hydraulics_if97_psat(273.15);
+  double p_max = thermal_hydraulics_if97_psat(623.15);
+  if (saturation == NULL) {
+    feenox_push_error_message("HEM saturation needs an output state");
+    return FEENOX_ERROR;
+  }
+  if (!isfinite(p) || p < p_min || p > p_max) {
+    feenox_push_error_message("HEM saturation needs finite pressure in [%g, %g] Pa; IF97 region 3 is not supported", p_min, p_max);
+    return FEENOX_ERROR;
+  }
+
+  // [1] eq. (31). Pin the endpoints to avoid roundoff outside regions 1/2.
+  const double *n = if97_r4_n;
+  double beta = pow(p/1e6, 0.25);
+  double E = beta*beta + n[2]*beta + n[5];
+  double F = n[0]*beta*beta + n[3]*beta + n[6];
+  double G = n[1]*beta*beta + n[4]*beta + n[7];
+  double D = 2*G/(-F-sqrt(F*F-4*E*G));
+  double T = (n[9]+D-sqrt(gsl_pow_2(n[9]+D)-4*(n[8]+n[9]*D)))/2;
+  if (p == p_min) T = 273.15;
+  if (p == p_max) T = 623.15;
+  th_saturation_t result = {
+    .liquid = thermal_hydraulics_if97_state_pT(p, T),
+    .vapor = thermal_hydraulics_if97_vapor_state_pT(p, T)
+  };
+  if (!isfinite(T) || !isfinite(result.liquid.rho) || result.liquid.rho <= 0 ||
+      !isfinite(result.vapor.rho) || result.vapor.rho <= 0 ||
+      !isfinite(result.liquid.h) || !isfinite(result.vapor.h) ||
+      result.vapor.h <= result.liquid.h) {
+    feenox_push_error_message("invalid IF97 saturation properties at %g Pa", p);
+    return FEENOX_ERROR;
+  }
+  *saturation = result;
+  return FEENOX_OK;
+}
+
+static int if97_state_from_h(double p, double h, double T_min, double T_max,
+                             th_state_t (*state_pT)(double, double), th_state_t *state) {
+  th_state_t low = state_pT(p, T_min);
+  th_state_t high = state_pT(p, T_max);
+  if (h < low.h || h > high.h) {
+    feenox_push_error_message("HEM enthalpy %g J/kg at %g Pa is outside [%g, %g] J/kg for T in [%g, %g] K",
+                              h, p, low.h, high.h, T_min, T_max);
+    return FEENOX_ERROR;
+  }
+  // Enthalpy is monotone in T on each stable branch. Stay on that branch.
+  for (int i = 0; i < 100; i++) {
+    th_state_t result = state_pT(p, (T_min+T_max)/2);
+    if (isfinite(result.h) && fabs(result.h-h) <= 1e-7) {
+      result.h = h;
+      *state = result;
+      return FEENOX_OK;
+    }
+    if (!isfinite(result.h)) break;
+    if (result.h < h) {
+      T_min = result.T;
+    } else {
+      T_max = result.T;
+    }
+  }
+  feenox_push_error_message("IF97 pressure-enthalpy inversion failed at p=%g Pa, h=%g J/kg", p, h);
+  return FEENOX_ERROR;
+}
+
+int thermal_hydraulics_if97_state_ph(double p, double h, th_hem_state_t *state) {
+  if (state == NULL || !isfinite(h)) {
+    feenox_push_error_message("HEM pressure-enthalpy evaluation needs finite enthalpy and an output state");
+    return FEENOX_ERROR;
+  }
+  th_saturation_t saturation;
+  feenox_call(thermal_hydraulics_if97_saturation(p, &saturation));
+  th_hem_state_t result = {0};
+  if (h < saturation.liquid.h) {
+    feenox_call(if97_state_from_h(p, h, 273.15, saturation.liquid.T,
+                                 thermal_hydraulics_if97_state_pT, &result.state));
+  } else if (h > saturation.vapor.h) {
+    feenox_call(if97_state_from_h(p, h, saturation.vapor.T, 1073.15,
+                                 thermal_hydraulics_if97_vapor_state_pT, &result.state));
+    result.quality = result.void_fraction = 1;
+  } else {
+    result.quality = (h-saturation.liquid.h)/(saturation.vapor.h-saturation.liquid.h);
+    double v_liquid = (1-result.quality)/saturation.liquid.rho;
+    double v_vapor = result.quality/saturation.vapor.rho;
+    result.state = saturation.liquid;
+    result.state.h = h;
+    result.state.rho = 1/(v_liquid+v_vapor);
+    result.void_fraction = v_vapor/(v_liquid+v_vapor);
+  }
+  result.u = result.state.h-result.state.p/result.state.rho;
+  if (!isfinite(result.state.rho) || result.state.rho <= 0 || !isfinite(result.u)) {
+    feenox_push_error_message("invalid HEM state at p=%g Pa, h=%g J/kg", p, h);
+    return FEENOX_ERROR;
+  }
+  *state = result;
+  return FEENOX_OK;
 }
 
 double thermal_hydraulics_if97_cp(double p, double T) {
@@ -271,12 +431,7 @@ double thermal_hydraulics_iapws_mu(double rho, double T) {
 
 // IAPWS-IF97 region 4 saturation pressure as a function of temperature, [1] eqs. (29b) & (30)
 double thermal_hydraulics_if97_psat(double T) {
-  // [1] table 34
-  static const double n[10] = {
-     0.11670521452767e4, -0.72421316703206e6, -0.17073846940092e2,
-     0.12020824702470e5, -0.32325550322333e7,  0.14915108613530e2,
-    -0.48232657361591e4,  0.40511340542057e6, -0.23855557567849,
-     0.65017534844798e3 };
+  const double *n = if97_r4_n;
   
   double theta = T + n[8]/(T - n[9]);
   double A = theta*theta + n[0]*theta + n[1];

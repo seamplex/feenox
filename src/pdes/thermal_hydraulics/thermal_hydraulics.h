@@ -49,10 +49,24 @@ typedef struct {
   double h;                  // J/kg
 } th_state_t;
 
+typedef struct {
+  th_state_t liquid;
+  th_state_t vapor;
+} th_saturation_t;
+
+typedef struct {
+  th_state_t state;
+  double quality;             // vapor mass fraction (0/1 outside the dome)
+  double void_fraction;       // vapor volume fraction, with equal phase velocities
+  double u;                   // J/kg
+} th_hem_state_t;
+
 // equation of state and transport properties of the working fluid
 struct th_fluid_t {
   char *name;
   th_state_t (*state_pT)(double p, double T);
+  int (*saturation)(double p, th_saturation_t *saturation);
+  int (*state_ph)(double p, double h, th_hem_state_t *state);
   double (*cp)(double p, double T);
   double (*mu)(double rho, double T);
   double (*k)(double p, double T);
@@ -224,6 +238,9 @@ extern thermal_hydraulics_t thermal_hydraulics;
 
 // if97.c
 extern th_state_t thermal_hydraulics_if97_state_pT(double p, double T);
+extern th_state_t thermal_hydraulics_if97_vapor_state_pT(double p, double T);
+extern int thermal_hydraulics_if97_saturation(double p, th_saturation_t *saturation);
+extern int thermal_hydraulics_if97_state_ph(double p, double h, th_hem_state_t *state);
 extern double thermal_hydraulics_if97_rho(double p, double T);
 extern double thermal_hydraulics_if97_h(double p, double T);
 extern double thermal_hydraulics_if97_cp(double p, double T);

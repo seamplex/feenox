@@ -57,12 +57,18 @@
    - preserve the current single-phase model as the default
    - introduce fluid-property, equation-of-state and model interfaces without changing behavior
      - initial state interface in place: `state_pT` returns p, T, rho and h for
-       the existing liquid-water model; formulation selection and p-h states remain
+       the existing liquid-water model
+     - property-level HEM in place: saturation and p-h states with IF97
+       regions 1/2/4, quality, void fraction and internal energy; pressure is
+       limited to p_sat(623.15 K), with explicit rejection outside the domain
+     - formulation selection and p-h network equations remain
    - `FLUID` to choose light or heavy water or another fluid
    - `TWO_PHASE_MODEL` to choose the formulation
    - implement a homogeneous-equilibrium or homogeneous-mixture model first
    - add steady-state cases before transient cases
    - test saturated-liquid, saturated-vapor and zero/one-quality limits
+     - property tests cover both limits, mixture identities, stable-branch
+       inversion and saturation crossings; network phase transitions remain
    - verify mass, momentum and energy conservation at each increment
    - add benchmark validation as the implementation matures
    - add slip, drift-flux and other advanced closures afterward

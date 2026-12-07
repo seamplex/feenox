@@ -26,6 +26,7 @@ feenox_LDADD = $(SLEPC_LIB) $(PETSC_LIB) $(DOWNLOADED_GSL_LIBS) $(all_libraries)
 
 #libfeenox_a_SOURCES =
 
+check_PROGRAMS =
 
 feenox_SOURCES = \
 ./feenox.c \

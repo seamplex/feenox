@@ -166,7 +166,14 @@ printf '"' >> available.h
 cd ..
 
 cp Makefile-base.am Makefile.am
-find pdes \( -name "*.c" -o -name "*.h" \) | xargs echo -n >> Makefile.am
+find pdes -type d -name tests -prune -o \( -name "*.c" -o -name "*.h" \) -print | xargs echo -n >> Makefile.am
+# Append rather than include so deleting a module cannot break make clean.
+for test_makefile in pdes/*/tests/Makefile.am; do
+ if [ -f "${test_makefile}" ]; then
+  printf '\n' >> Makefile.am
+  cat "${test_makefile}" >> Makefile.am
+ fi
+done
 cd ..
 echo "ok"
 
