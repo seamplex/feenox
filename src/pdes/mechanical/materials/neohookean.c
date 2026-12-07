@@ -55,8 +55,6 @@ gsl_matrix *feenox_problem_build_mechanical_stress_measure_neohookean(const doub
 
 gsl_matrix *feenox_problem_mechanical_compute_stress_PK2_neohookean(const double *x, material_t *material) {
   // second piola-kirchoff
-  mechanical.J = feenox_fem_determinant(mechanical.F);
-  // TODO: check J > 0
   mechanical.J23 = pow(mechanical.J, -2.0/3.0); // isochoric scaling
   mechanical.trC = gsl_matrix_get(mechanical.C, 0, 0) + gsl_matrix_get(mechanical.C, 1, 1) + gsl_matrix_get(mechanical.C, 2, 2);
   mechanical.C_inv = feenox_fem_matrix_invert(mechanical.C, mechanical.C_inv);

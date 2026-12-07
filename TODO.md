@@ -2,10 +2,6 @@
 
 ## P0---correctness and error handling
 
- * reject non-finite, zero or negative deformation gradients in non-linear mechanics
-   - report the element and Gauss point
-   - add tests for inverted and collapsed elements
-
 ## P1---known defects and regression coverage
 
  * add a regression test for issue #34 (`hex27` to `hex8` conversion) and close it

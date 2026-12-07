@@ -98,6 +98,7 @@ TESTS_mechanical_ortho = \
 
 TESTS_mechanical_ldef = \
         tests/beam-ldef.sh \
+        tests/deformation-gradient.sh \
         tests/hex8-ldef-jacobian.sh \
         tests/hex8-ldef-ccx.sh \
         tests/hex8-single-stretched.sh \
