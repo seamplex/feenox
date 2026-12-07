@@ -1,0 +1,14 @@
+# IAPWS R7-97(2012), table 5: region-1 specific volume and enthalpy.
+# Negligible-friction, horizontal, unheated flow keeps p and T uniform, so the
+# prescribed outlet pressure and inlet temperature define the table state.
+DEFAULT_ARGUMENT_VALUE 1 3e6
+DEFAULT_ARGUMENT_VALUE 2 300
+DEFAULT_ARGUMENT_VALUE 3 0.00100215168
+DEFAULT_ARGUMENT_VALUE 4 115331.273
+PROBLEM thermal_hydraulics MESH relap7-pipe.msh
+g_z = 0
+MATERIAL pipe A=8.78882e-5 D_h=0.01179 f=1e-12
+BC inlet T=$2 mdot=0.3
+BC outlet p=$1
+SOLVE_PROBLEM
+PRINT abs(rho(2,0,0)*$3-1)+abs(h(2,0,0)/$4-1)+abs(T(2,0,0)/$2-1)

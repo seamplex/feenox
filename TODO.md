@@ -26,6 +26,9 @@
 
  * develop thermal-hydraulics verification and validation alongside two-phase implementation
    - characterize the current single-phase behavior before changing shared equations
+     - initial baseline covered: IF97 reference states, forward/reverse steady
+       conservation with heating/cooling, and sealed-pipe transient inventories
+       (see `doc/pdes.md`)
    - documented conservation tests
    - transient benchmark comparisons
    - pump, junction and heat-structure verification
@@ -53,6 +56,8 @@
  * incremental two-phase thermal hydraulics
    - preserve the current single-phase model as the default
    - introduce fluid-property, equation-of-state and model interfaces without changing behavior
+     - initial state interface in place: `state_pT` returns p, T, rho and h for
+       the existing liquid-water model; formulation selection and p-h states remain
    - `FLUID` to choose light or heavy water or another fluid
    - `TWO_PHASE_MODEL` to choose the formulation
    - implement a homogeneous-equilibrium or homogeneous-mixture model first

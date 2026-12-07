@@ -163,10 +163,10 @@ static int thermal_hydraulics_conserved_from_state(PetscScalar *x) {
     }
     double p = x[TH_P(j)];
     double T = x[TH_T(j)];
-    double rho = thermal_hydraulics.fluid.rho(p, T);
-    x[TH_MASS(j)] = node->V*rho;
-    x[TH_ENERGY(j)] = node->V*(rho*thermal_hydraulics.fluid.h(p, T) - p) +
-                      thermal_hydraulics_junction_kinetic_energy(j, x, rho);
+    th_state_t state = thermal_hydraulics.fluid.state_pT(p, T);
+    x[TH_MASS(j)] = node->V*state.rho;
+    x[TH_ENERGY(j)] = node->V*(state.rho*state.h - p) +
+                      thermal_hydraulics_junction_kinetic_energy(j, x, state.rho);
   }
   return FEENOX_OK;
 }
@@ -387,7 +387,7 @@ int feenox_problem_solve_post_thermal_hydraulics(void) {
     th_node_t *node = &thermal_hydraulics.nodes[j];
     double p = x[TH_P(j)];
     double T = x[TH_T(j)];
-    double rho = thermal_hydraulics.fluid.rho(p, T);
+    th_state_t state = thermal_hydraulics.fluid.state_pT(p, T);
     
     // the velocity and mass flow at the nodes are the average of the adjacent pipes
     // (merged points average the pipes that geometrically end at them)
@@ -406,7 +406,7 @@ int feenox_problem_solve_post_thermal_hydraulics(void) {
       th_pipe_t *pipe = &thermal_hydraulics.pipes[k];
       double mdot_pipe = x[TH_MDOT(k)];
       mdot += mdot_pipe;
-      v += mdot_pipe / (rho * pipe->A);
+      v += mdot_pipe / (state.rho * pipe->A);
       n++;
     }
     if (n > 0) {
@@ -414,8 +414,8 @@ int feenox_problem_solve_post_thermal_hydraulics(void) {
       v /= n;
     }
     
-    feenox_vector_set(thermal_hydraulics.rho_function->vector_value, j, rho);
-    feenox_vector_set(thermal_hydraulics.h_function->vector_value, j, thermal_hydraulics.fluid.h(p, T));
+    feenox_vector_set(thermal_hydraulics.rho_function->vector_value, j, state.rho);
+    feenox_vector_set(thermal_hydraulics.h_function->vector_value, j, state.h);
     feenox_vector_set(thermal_hydraulics.v_function->vector_value, j, v);
     feenox_vector_set(thermal_hydraulics.mdot_function->vector_value, j, mdot);
     int first_rod = 1;
@@ -879,7 +879,8 @@ static int thermal_hydraulics_set_initial_conditions(PetscScalar *x) {
     if (f[3] != NULL) {
       double p = 0.5*(x[TH_P(pipe->a)]+x[TH_P(pipe->b)]);
       double T = 0.5*(x[TH_T(pipe->a)]+x[TH_T(pipe->b)]);
-      x[TH_MDOT(k)] = thermal_hydraulics.fluid.rho(p, T)*pipe->A*feenox_function_eval(f[3], xx);
+      th_state_t state = thermal_hydraulics.fluid.state_pT(p, T);
+      x[TH_MDOT(k)] = state.rho*pipe->A*feenox_function_eval(f[3], xx);
     }
     if (!isfinite(x[TH_MDOT(k)])) {
       feenox_push_error_message("invalid initial pipe flow at element %ld", pipe->element->tag);
@@ -1124,14 +1125,14 @@ static double thermal_hydraulics_wall_coefficient(th_pipe_t *pipe, double p, dou
   if (!isfinite(p) || p <= 0 || !isfinite(T) || T < fluid->T_min || T > fluid->T_max) {
     return NAN;
   }
-  double rho = fluid->rho(p, T);
+  double rho = fluid->state_pT(p, T).rho;
   double mu = fluid->mu(rho, T);
   double k = fluid->k(p, T);
   double Pr = fluid->cp(p, T)*mu/k;
   double Re = GSL_MAX(1000, fabs(mdot)*pipe->D_h/(pipe->A*mu));
   double fw = 1/gsl_pow_2(1.58*log(Re)-3.28);
   double Nu = (fw/2)*(Re-1000)*Pr/(1+12.7*sqrt(fw/2)*(pow(Pr, 2.0/3)-1));
-  double rho_wall = fluid->rho(p, pipe->T_wall);
+  double rho_wall = fluid->state_pT(p, pipe->T_wall).rho;
   double Pr_wall = fluid->cp(p, pipe->T_wall)*fluid->mu(rho_wall, pipe->T_wall)/fluid->k(p, pipe->T_wall);
   if (!isfinite(Pr) || Pr <= 0 || !isfinite(Pr_wall) || Pr_wall <= 0 || !isfinite(k) || k <= 0) {
     return NAN;
@@ -1142,7 +1143,7 @@ static double thermal_hydraulics_wall_coefficient(th_pipe_t *pipe, double p, dou
   double g = gsl_hypot3(feenox_var_value(thermal_hydraulics.g[0]),
                        feenox_var_value(thermal_hydraulics.g[1]),
                        feenox_var_value(thermal_hydraulics.g[2]));
-  double rho_film = fluid->rho(p, 0.5*(T+pipe->T_wall));
+  double rho_film = fluid->state_pT(p, 0.5*(T+pipe->T_wall)).rho;
   double Gr = g*fabs(fluid->beta(p, T)*(pipe->T_wall-T))*gsl_pow_3(pipe->D_h)*gsl_pow_2(rho_film/mu);
   double Ra = Gr*Pr;
   double Nu_nc = GSL_MAX(0.59*pow(Ra, 0.25), 0.13*cbrt(Ra));
@@ -1345,9 +1346,8 @@ static int thermal_hydraulics_update_properties(void) {
                                   mesh->node[j].tag, thermal_hydraulics.fluid.T_min, thermal_hydraulics.fluid.T_max);
         return FEENOX_ERROR;
       }
-      double rho0 = thermal_hydraulics.fluid.rho(node->p0_bc, node->T0_bc);
-      double h0 = thermal_hydraulics.fluid.h(node->p0_bc, node->T0_bc);
-      if (!isfinite(rho0) || rho0 <= 0 || !isfinite(h0)) {
+      th_state_t state = thermal_hydraulics.fluid.state_pT(node->p0_bc, node->T0_bc);
+      if (!isfinite(state.rho) || state.rho <= 0 || !isfinite(state.h)) {
         feenox_push_error_message("node %ld has an invalid reservoir state at (p0, T0)", mesh->node[j].tag);
         return FEENOX_ERROR;
       }
@@ -1439,7 +1439,7 @@ static int thermal_hydraulics_initial_guess(PetscScalar *x) {
   // total mass flow entering through flow BCs
   double mdot_guess = 0;
   int mdot_sign = 1;
-  double rho_guess = thermal_hydraulics.fluid.rho(p_guess, T_guess);
+  double rho_guess = thermal_hydraulics.fluid.state_pT(p_guess, T_guess).rho;
   for (size_t j = 0; j < thermal_hydraulics.n_nodes; j++) {
     th_node_t *node = &thermal_hydraulics.nodes[j];
     double inflow = node->has_mdot ? node->mdot_bc :
@@ -1504,7 +1504,7 @@ static int thermal_hydraulics_initial_guess(PetscScalar *x) {
       }
       if (n_outlets == 0) continue;
       double dp = inlet->p0_bc-outlet_pressure/n_outlets;
-      double rho0 = thermal_hydraulics.fluid.rho(inlet->p0_bc, inlet->T0_bc);
+      double rho0 = thermal_hydraulics.fluid.state_pT(inlet->p0_bc, inlet->T0_bc).rho;
       double seed = inlet->A*sqrt(2*rho0*fabs(dp));
       if (dp < 0) seed = -seed;
       for (size_t head = 0; head < count; head++) {
@@ -1724,8 +1724,9 @@ static int thermal_hydraulics_residual_arrays(const PetscScalar *x, const PetscS
   }
   
   for (size_t j = 0; j < thermal_hydraulics.n_nodes; j++) {
-    rho[j] = fluid->rho(x[TH_P(j)], x[TH_T(j)]);
-    h[j] = fluid->h(x[TH_P(j)], x[TH_T(j)]);
+    th_state_t state = fluid->state_pT(x[TH_P(j)], x[TH_T(j)]);
+    rho[j] = state.rho;
+    h[j] = state.h;
   }
   
   // mass and energy balances at the nodes
@@ -1803,19 +1804,21 @@ static int thermal_hydraulics_residual_arrays(const PetscScalar *x, const PetscS
     double h_bc = h[j];
     double rho_bc = rho[j];
     if (node->has_p0) {
-      h_bc = fluid->h(node->p0_bc, node->T0_bc);
-      rho_bc = fluid->rho(node->p0_bc, node->T0_bc);
+      th_state_t state = fluid->state_pT(node->p0_bc, node->T0_bc);
+      h_bc = state.h;
+      rho_bc = state.rho;
       if (!isfinite(h_bc) || !isfinite(rho_bc) || rho_bc <= 0 ||
           !isfinite(rho[j]) || rho[j] <= 0) {
         *domain_error = 1;
         return FEENOX_OK;
       }
     } else if (node->has_T) {
-      h_bc = fluid->h(p, node->T_bc);
-      rho_bc = fluid->rho(p, node->T_bc);
+      th_state_t state = fluid->state_pT(p, node->T_bc);
+      h_bc = state.h;
+      rho_bc = state.rho;
     } else if (node->has_rho) {
       double T_bc = fluid->T_from_p_rho(p, node->rho_bc);
-      h_bc = fluid->h(p, T_bc);
+      h_bc = fluid->state_pT(p, T_bc).h;
       rho_bc = node->rho_bc;
     }
     

@@ -1,0 +1,27 @@
+# Steady single-phase baseline on the five-element, 2 m pipe.
+# Arguments select the flow direction and signed volumetric heat source.
+DEFAULT_ARGUMENT_VALUE 1 inlet
+DEFAULT_ARGUMENT_VALUE 2 outlet
+DEFAULT_ARGUMENT_VALUE 3 1
+DEFAULT_ARGUMENT_VALUE 4 2e6
+PROBLEM thermal_hydraulics MESH relap7-pipe.msh
+g_z = 0
+area = 8.78882e-5
+diameter = 0.01179
+flow = 0.3
+source = $4
+MATERIAL pipe A=area D_h=diameter f=0.02 q=source
+BC $1 T=550 mdot=flow
+BC $2 p=15.51e6
+SOLVE_PROBLEM
+
+# Sum each discrete momentum drop, including density-change acceleration.
+mean_density(i) = (rho(0.4*(i-1),0,0)+rho(0.4*i,0,0))/2
+drop(i) = 0.02*0.4/diameter*($3*flow)*flow/(2*mean_density(i)*area^2)+flow^2/area^2*(1/rho(0.4*i,0,0)-1/rho(0.4*(i-1),0,0))
+momentum_error = abs(p(0,0,0)-p(2,0,0)-sum(drop(i),i,1,5))/1000
+mass_error = sum(abs(mdot(0.4*i,0,0)/($3*flow)-1),i,0,5)
+
+# Between endpoint nodal states, heat spans L-dx/2: the entering boundary
+# stream also heats up in the inlet half-volume, which is not in this span.
+energy_error = abs(($3*flow)*(h(2,0,0)-h(0,0,0))-source*area*1.8)/(1+abs(source*area*1.8))
+PRINT mass_error+momentum_error+energy_error

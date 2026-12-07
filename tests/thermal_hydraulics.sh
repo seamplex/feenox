@@ -25,6 +25,28 @@ exitifwrong $?
 answerzero thermal-hydraulics-tee.fee 1e-6
 exitifwrong $?
 
+checkbaseline() {
+  input=$1
+  tolerance=$2
+  shift 2
+  echo "Checking single-phase baseline: ${input} $*"
+  answer=$(${feenox} ${dir}/${input} "$@") || exit $?
+  result=$(${feenox} ${dir}/cmp-zero.fee "(${answer})" "${tolerance}") || exit $?
+  test "${result}" = 1 || { echo "baseline error: ${answer}"; exit 1; }
+}
+checkbaseline thermal-hydraulics-state.fee 1e-8
+checkbaseline thermal-hydraulics-state.fee 1e-8 80e6 300 0.000971180894 184142.828
+checkbaseline thermal-hydraulics-state.fee 1e-8 3e6 500 0.00120241800 975542.239
+
+for source in 2e6 -2e6 0; do
+  checkbaseline thermal-hydraulics-conservation.fee 1e-7 inlet outlet 1 "${source}"
+  checkbaseline thermal-hydraulics-conservation.fee 1e-7 outlet inlet "(0-1)" "${source}"
+done
+for source in 1e6 -1e6; do
+  answerzero1 thermal-hydraulics-inventory.fee "${source}" 1e-7
+  exitifwrong $?
+done
+
 for flux in 10000 -10000 0; do
   answerzero1 thermal-hydraulics-wall-flux.fee ${flux} 1e-7
   exitifwrong $?

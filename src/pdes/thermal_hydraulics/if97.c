@@ -125,6 +125,16 @@ double thermal_hydraulics_if97_h(double p, double T) {
   return IF97_R * T * tau * g_tau;
 }
 
+th_state_t thermal_hydraulics_if97_state_pT(double p, double T) {
+  th_state_t state = {
+    .p = p,
+    .T = T,
+    .rho = thermal_hydraulics_if97_rho(p, T),
+    .h = thermal_hydraulics_if97_h(p, T)
+  };
+  return state;
+}
+
 double thermal_hydraulics_if97_cp(double p, double T) {
   double g_tautau = 0;
   if97_r1_gamma(p, T, NULL, NULL, &g_tautau, NULL, NULL);

@@ -42,11 +42,17 @@ typedef struct th_heat_structure_t th_heat_structure_t;
 typedef struct th_point_t th_point_t;
 typedef struct thermal_hydraulics_t thermal_hydraulics_t;
 
+typedef struct {
+  double p;                  // Pa
+  double T;                  // K
+  double rho;                // kg/m^3
+  double h;                  // J/kg
+} th_state_t;
+
 // equation of state and transport properties of the working fluid
 struct th_fluid_t {
   char *name;
-  double (*rho)(double p, double T);
-  double (*h)(double p, double T);
+  th_state_t (*state_pT)(double p, double T);
   double (*cp)(double p, double T);
   double (*mu)(double rho, double T);
   double (*k)(double p, double T);
@@ -217,6 +223,7 @@ struct thermal_hydraulics_t {
 extern thermal_hydraulics_t thermal_hydraulics;
 
 // if97.c
+extern th_state_t thermal_hydraulics_if97_state_pT(double p, double T);
 extern double thermal_hydraulics_if97_rho(double p, double T);
 extern double thermal_hydraulics_if97_h(double p, double T);
 extern double thermal_hydraulics_if97_cp(double p, double T);
