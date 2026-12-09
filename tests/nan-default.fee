@@ -1,0 +1,2 @@
+PRINT asin(2)
+PRINT "continued"

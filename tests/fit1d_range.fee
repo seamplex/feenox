@@ -1,0 +1,15 @@
+FUNCTION g(x) DATA {
+-1  100
+ 0    1
+ 1    3
+ 2    5
+ 3    7
+ 4    9
+ 5 -100
+}
+
+VAR a b
+f(x) = a*x + b
+
+FIT f TO g VIA a b RANGE_MIN 0 RANGE_MAX 4
+PRINT SEP " " %g a b

@@ -19,3 +19,6 @@ exitifwrong $?
 
 answer fit1d_sigma.fee "0.158114"
 exitifwrong $?
+
+answer fit1d_range.fee "2 1"
+exitifwrong $?

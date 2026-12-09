@@ -139,6 +139,7 @@ int feenox_problem_gradient_add_elemental_contribution_to_node_mechanical(node_t
 
     // TODO: these three are repeated in bulk, should we make a function for them?
     mechanical.F = feenox_problem_mechanical_compute_gradient_deformation(element->dphidx_node[j]);
+    mechanical.J = feenox_fem_determinant(mechanical.F);
     mechanical.C = feenox_problem_mechanical_compute_strain_cauchy_green_left(mechanical.F);
     mechanical.eps = feenox_problem_mechanical_compute_strain_green_lagrange(mechanical.C);    
 

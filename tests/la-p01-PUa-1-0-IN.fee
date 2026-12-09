@@ -4,7 +4,10 @@ PROBLEM neutron_sn 1D GROUPS 1 SN 4
 READ_MESH la-IN.msh
 
 INCLUDE Pu-239a.fee
+eSigma_f1_fuel = 2
+power = 10
 BC mirror  mirror
 SOLVE_PROBLEM
 
-PRINT keff-2.612903
+INTEGRATE eSigma_f1_fuel*phi1(x) RESULT total_power
+PRINT abs(keff-2.612903)+abs(total_power-power)

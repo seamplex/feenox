@@ -1,0 +1,4 @@
+on_nan = $1
+
+PRINT asin(2)
+PRINT "continued"

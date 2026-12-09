@@ -119,7 +119,7 @@ answer1 expr.fee 'sin(1)^2+cos(1)^2' "1"
 exitifwrong $?
 
 
-answer1 expr.fee '1/0' "inf"
+answer1 expr-nan.fee '1/0' "inf"
 exitifwrong $?
 
 # some archs return nan, some others return -nan...

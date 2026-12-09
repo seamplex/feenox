@@ -1,24 +1,7 @@
 # Prioritized roadmap
 
-## P0---correctness and error handling
-
- * restore effective NaN handling
-   - implement and test the documented `on_nan` behavior
-   - provide clear diagnostics and non-zero termination by default
-   - support explicitly-requested continue and suppress modes
-   - handle MPI consistently
- * reject non-finite, zero or negative deformation gradients in non-linear mechanics
-   - report the element and Gauss point
-   - add tests for inverted and collapsed elements
- * fix the evaluation of space-dependent mechanical volumetric forces
-   - add a manufactured or analytically-verifiable regression test
- * correct neutron $S_N$ eigenfunction normalization
-   - define the intended power or fission-source normalization
-   - test it against a benchmark with a known integral
-
 ## P1---known defects and regression coverage
 
- * add a regression test for issue #34 (`hex27` to `hex8` conversion) and close it
  * triage the remaining open issues
    - close issue #6 after verifying the existing GSL CBLAS workaround on Fedora
    - add a `pkg-config` fallback for PETSc on Fedora and resolve issue #5
@@ -118,12 +101,11 @@
  * use the same documentation strategy from `doc/examples` in `tests`
  * write a `README` and an explanation of each test
  * cell-based mesh writes and integrations
- * `FIT` ranges
  * more MPI tests
 
 ## Optimizations
 
- * remove branches (and replace with what?)
+ * remove if/switch branches (and replace with what?)
  * use ad-hoc matrices instead of `gsl_matrix`?
    - have a contiguous array of memory that stores all the per-element matrices in a row-major order
    - access them using macros `dhdx(row,col)`
@@ -183,6 +165,7 @@
 ## Command-line arguments
 
  * list symbols with `-l`
+ * dump an AST of the parsed input in JSON
  
 ## Postprocessing output
 
@@ -200,8 +183,6 @@
  
 # PDEs
 
- * remove the need of needing an explicit `SOLVE_PROBLEM`
-   - detect which variables/functions are PDE outputs and call `solve_problem()` the first time they are needed
  * benchmark MPI (read `.msh` with partitioning info first)
  * glue (mortar)
  * investigate `-mpi_linear_solver_server`

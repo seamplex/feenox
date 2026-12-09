@@ -43,10 +43,12 @@ TESTS_general = \
         tests/integral.sh \
         tests/lag.sh \
         tests/lebesgue.sh \
+        tests/issue34.sh \
         tests/map-cube.sh \
         tests/mesh.sh \
         tests/materials.sh \
         tests/moment-of-inertia.sh \
+        tests/nan.sh \
         tests/petsc_options.sh \
         tests/thread-policy.sh \
         tests/point-kinetics.sh \
@@ -61,6 +63,7 @@ TESTS_general = \
 
 TESTS_mpi = \
         tests/hello_mpi.sh \
+        tests/nan-mpi.sh \
         tests/t21.sh
 
 TESTS_laplace = \
@@ -96,6 +99,7 @@ TESTS_mechanical_ortho = \
 
 TESTS_mechanical_ldef = \
         tests/beam-ldef.sh \
+        tests/deformation-gradient.sh \
         tests/hex8-ldef-jacobian.sh \
         tests/hex8-ldef-ccx.sh \
         tests/hex8-single-stretched.sh \

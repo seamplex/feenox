@@ -1,0 +1,9 @@
+PROBLEM mechanical
+READ_MESH hex8-single.msh
+
+MATERIAL dummy MODEL neohookean E=1 nu=0.25
+
+BC left fixed
+BC right u=-$1
+
+SOLVE_PROBLEM

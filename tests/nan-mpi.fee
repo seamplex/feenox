@@ -1,0 +1,4 @@
+PRINTF_ALL "ready"
+
+on_nan = quit
+PRINTF_ALL "%g" sqrt(-1)

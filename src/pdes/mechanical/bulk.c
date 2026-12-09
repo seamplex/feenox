@@ -178,7 +178,6 @@ int feenox_problem_build_volumetric_gauss_point_mechanical(element_t *e, unsigne
   double wdet = feenox_fem_compute_w_det_at_gauss_integration(e, q, feenox.pde.mesh->integration);
   
   // volumetric forces
-  // TODO: this is wrong! if the forces depend on x we have to evaluate it
   feenox_call(feenox_problem_build_volumetric_forces(e, q, wdet, x));
 
   // elemental stiffness B'*C*B
@@ -213,6 +212,13 @@ int feenox_problem_build_volumetric_gauss_point_mechanical_nonlinear(element_t *
   // TODO: these three are repeated in gradient, should we make a function for them?
   // deformation gradient
   mechanical.F = feenox_problem_mechanical_compute_gradient_deformation(mechanical.grad_u);
+  mechanical.J = feenox_fem_determinant(mechanical.F);
+  if (!isfinite(mechanical.J) || mechanical.J <= 0) {
+    const char *reason = !isfinite(mechanical.J) ? "non-finite" : (mechanical.J == 0 ? "zero" : "negative");
+    feenox_push_error_message("element %lu has a %s deformation-gradient determinant (%g) at Gauss point %u",
+                              (unsigned long)e->tag, reason, mechanical.J, q+1);
+    return FEENOX_ERROR;
+  }
   // right cauchy-green stress tensor
   mechanical.C = feenox_problem_mechanical_compute_strain_cauchy_green_left(mechanical.F);
   // green-lagrange strain tensor
