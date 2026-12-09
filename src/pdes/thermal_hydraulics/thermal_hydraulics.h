@@ -31,6 +31,7 @@
 #define BC_TYPE_TH_MASS_FLOW     5
 #define BC_TYPE_TH_STAGNATION_PRESSURE     6
 #define BC_TYPE_TH_STAGNATION_TEMPERATURE  7
+#define BC_TYPE_TH_ENTHALPY     8
 
 // regularization flow (kg/s) used in the energy equation of stagnant nodes
 #define TH_EPSILON_MDOT          1e-10
@@ -117,8 +118,8 @@ struct th_node_t {
   int *sign;                 // +1 if this node is the end node (flow positive = into the node), -1 otherwise
   
   // boundary conditions evaluated at the start of each solve
-  int has_p, has_T, has_rho, has_v, has_mdot;
-  double p_bc, T_bc, rho_bc, v_bc, mdot_bc;
+  int has_p, has_T, has_rho, has_h, has_v, has_mdot;
+  double p_bc, T_bc, rho_bc, h_bc, v_bc, mdot_bc;
   int has_p0, has_T0;
   double p0_bc, T0_bc;       // paired endpoint reservoir stagnation state
 };
@@ -173,6 +174,7 @@ struct th_point_t {
 };
 
 struct thermal_hydraulics_t {
+  int hem;
   th_fluid_t fluid;
   th_point_t *points;
   th_heat_structure_t *heat_structures;
@@ -230,6 +232,9 @@ struct thermal_hydraulics_t {
   // secondary fields
   function_t *rho_function;
   function_t *h_function;
+  function_t *T_function;
+  function_t *quality_function;
+  function_t *void_fraction_function;
   function_t *v_function;
   function_t *mdot_function;
   

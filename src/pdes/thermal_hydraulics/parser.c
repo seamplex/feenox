@@ -23,12 +23,23 @@
 #include "../../parser/parser.h"
 #include "thermal_hydraulics.h"
 
-// the thermal_hydraulics problem does not need any extra keyword to PROBLEM (see the manual)
 int feenox_problem_parse_problem_thermal_hydraulics(const char *token) {
 
   // TODO: FLUID keyword to choose the equation of state
-  // TODO: one or two phases
-  if (token != NULL) {
+///kw_pde+PROBLEM+detail For `thermal_hydraulics`, optional `TWO_PHASE_MODEL HEM` selects pressure-enthalpy unknowns instead of the default pressure-temperature single-phase model.
+///kw_pde+PROBLEM+detail HEM supports steady plain pipes with explicit positive Darcy factors, prescribed volumetric power or wall heat flux, and entering `h` or subcooled-liquid `T`/`rho`. Heat structures, point components, branching, wall-temperature models, stagnation boundaries and transients are rejected.
+  if (token != NULL && strcasecmp(token, "TWO_PHASE_MODEL") == 0) {
+    const char *model = feenox_get_next_token(NULL);
+    if (model == NULL || strcasecmp(model, "HEM") != 0) {
+      feenox_push_error_message("TWO_PHASE_MODEL expects HEM");
+      return FEENOX_ERROR;
+    }
+    if (thermal_hydraulics.hem || feenox.pde.solution != NULL) {
+      feenox_push_error_message("TWO_PHASE_MODEL must be selected once, in the first PROBLEM declaration");
+      return FEENOX_ERROR;
+    }
+    thermal_hydraulics.hem = 1;
+  } else if (token != NULL) {
     feenox_push_error_message("undefined keyword '%s' for thermal_hydraulics PROBLEM", token);
     return FEENOX_ERROR;
   } else {
@@ -396,6 +407,10 @@ int feenox_problem_parse_write_post_thermal_hydraulics(mesh_write_t *mesh_write,
     feenox_call(feenox_problem_parse_write_post_thermal_hydraulics(mesh_write, "h"));
     feenox_call(feenox_problem_parse_write_post_thermal_hydraulics(mesh_write, "v"));
     feenox_call(feenox_problem_parse_write_post_thermal_hydraulics(mesh_write, "mdot"));
+    if (thermal_hydraulics.hem) {
+      feenox_call(feenox_problem_parse_write_post_thermal_hydraulics(mesh_write, "quality"));
+      feenox_call(feenox_problem_parse_write_post_thermal_hydraulics(mesh_write, "void_fraction"));
+    }
     if (thermal_hydraulics.heat_structures != NULL) {
       if (thermal_hydraulics.fuel_center_function != NULL) {
         feenox_call(feenox_problem_parse_write_post_thermal_hydraulics(mesh_write, "T_fuel_center"));
@@ -412,11 +427,15 @@ int feenox_problem_parse_write_post_thermal_hydraulics(mesh_write_t *mesh_write,
   } else if (strcmp(token, "p") == 0 || strcmp(token, "pressure") == 0) {
     feenox_call(feenox_add_post_field(mesh_write, 1, &feenox.pde.solution[0]->name, NULL, field_location_nodes));
   } else if (strcmp(token, "T") == 0 || strcmp(token, "temperature") == 0) {
-    feenox_call(feenox_add_post_field(mesh_write, 1, &feenox.pde.solution[1]->name, NULL, field_location_nodes));
+    feenox_call(feenox_add_post_field(mesh_write, 1, &thermal_hydraulics.T_function->name, NULL, field_location_nodes));
   } else if (strcmp(token, "rho") == 0 || strcmp(token, "density") == 0) {
     feenox_call(feenox_add_post_field(mesh_write, 1, &thermal_hydraulics.rho_function->name, NULL, field_location_nodes));
   } else if (strcmp(token, "h") == 0 || strcmp(token, "enthalpy") == 0) {
     feenox_call(feenox_add_post_field(mesh_write, 1, &thermal_hydraulics.h_function->name, NULL, field_location_nodes));
+  } else if (thermal_hydraulics.hem && strcmp(token, "quality") == 0) {
+    feenox_call(feenox_add_post_field(mesh_write, 1, &thermal_hydraulics.quality_function->name, NULL, field_location_nodes));
+  } else if (thermal_hydraulics.hem && strcmp(token, "void_fraction") == 0) {
+    feenox_call(feenox_add_post_field(mesh_write, 1, &thermal_hydraulics.void_fraction_function->name, NULL, field_location_nodes));
   } else if (strcmp(token, "v") == 0 || strcmp(token, "velocity") == 0) {
     feenox_call(feenox_add_post_field(mesh_write, 1, &thermal_hydraulics.v_function->name, NULL, field_location_nodes));
   } else if (strcmp(token, "mdot") == 0 || strcmp(token, "mass_flow") == 0) {

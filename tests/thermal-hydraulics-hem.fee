@@ -1,0 +1,19 @@
+# Compare p,T and opt-in p,h formulations on the same subcooled plain pipe.
+DEFAULT_ARGUMENT_VALUE 1 "DIM 3"
+DEFAULT_ARGUMENT_VALUE 2 inlet
+DEFAULT_ARGUMENT_VALUE 3 outlet
+DEFAULT_ARGUMENT_VALUE 4 "T=400 mdot=0.3"
+DEFAULT_ARGUMENT_VALUE 5 1e6
+DEFAULT_ARGUMENT_VALUE 6 "f=0.02"
+DEFAULT_ARGUMENT_VALUE 7 "unused=0"
+DEFAULT_ARGUMENT_VALUE 8 relap7-pipe.msh
+DEFAULT_ARGUMENT_VALUE 9 "unused=0"
+PROBLEM thermal_hydraulics $1 MESH $8
+g_z = 0
+MATERIAL pipe A=8.78882e-5 D_h=0.01179 $6
+BC $2 $4
+BC $3 p=$5
+$7
+$9
+SOLVE_PROBLEM
+PRINT_FUNCTION p T h rho mdot v FORMAT %.12g

@@ -61,14 +61,19 @@
      - property-level HEM in place: saturation and p-h states with IF97
        regions 1/2/4, quality, void fraction and internal energy; pressure is
        limited to p_sat(623.15 K), with explicit rejection outside the domain
-     - formulation selection and p-h network equations remain
+     - opt-in `PROBLEM ... TWO_PHASE_MODEL HEM` uses p-h unknowns for steady,
+       plain pipes with explicit positive f, subcooled T/rho or general h
+       entering conditions, prescribed q and q_wall; forward/reverse
+       subcooled equivalence and heated boiling/condensing conservation tests
+       in place; branching, components and transients remain
    - `FLUID` to choose light or heavy water or another fluid
    - `TWO_PHASE_MODEL` to choose the formulation
    - implement a homogeneous-equilibrium or homogeneous-mixture model first
    - add steady-state cases before transient cases
    - test saturated-liquid, saturated-vapor and zero/one-quality limits
      - property tests cover both limits, mixture identities, stable-branch
-       inversion and saturation crossings; network phase transitions remain
+       inversion and saturation crossings; heated-pipe integration tests
+       cross both saturation boundaries in both flow directions
    - verify mass, momentum and energy conservation at each increment
    - add benchmark validation as the implementation matures
    - add slip, drift-flux and other advanced closures afterward

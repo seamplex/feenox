@@ -29,8 +29,7 @@ int feenox_problem_bc_parse_thermal_hydraulics(bc_data_t *bc_data, const char *l
   
 ///bc_thermal_hydraulics+p+usage p=<expr>
 ///bc_thermal_hydraulics+p+desc Fixed pressure (in Pa) at the node, usually an outlet.
-///bc_thermal_hydraulics+p+detail If fluid enters through this node, it does so with the temperature given by `T`
-///bc_thermal_hydraulics+p+detail (or the node's temperature if `T` is not given).
+///bc_thermal_hydraulics+p+detail Incoming fluid uses the prescribed `T`, `rho` or HEM `h` stream state, or the local nodal state if none is given.
 ///bc_thermal_hydraulics+p+detail Steady-state problems need at least one `p` or `p0` boundary condition. It cannot be combined with `v` or `mdot` at the same node.
   if (strcmp(lhs, "p") == 0) {
     bc_data->type_phys = BC_TYPE_TH_PRESSURE;
@@ -38,7 +37,7 @@ int feenox_problem_bc_parse_thermal_hydraulics(bc_data_t *bc_data, const char *l
 ///bc_thermal_hydraulics+p0+usage p0=<expr>
 ///bc_thermal_hydraulics+p0+desc Reservoir stagnation pressure (in Pa), required together with `T0` at a pipe endpoint.
 ///bc_thermal_hydraulics+p0+detail Uses the low-Mach relation $p + \rho v^2/2 = p_0$, with the local pipe density and velocity.
-///bc_thermal_hydraulics+p0+detail Cannot be combined with `p`, `T`, `rho`, `v`, or `mdot` at the same node.
+///bc_thermal_hydraulics+p0+detail Cannot be combined with `p`, `T`, `rho`, `h`, `v`, or `mdot` at the same node.
   } else if (strcmp(lhs, "p0") == 0) {
     bc_data->type_phys = BC_TYPE_TH_STAGNATION_PRESSURE;
 
@@ -52,15 +51,26 @@ int feenox_problem_bc_parse_thermal_hydraulics(bc_data_t *bc_data, const char *l
     
 ///bc_thermal_hydraulics+T+usage T=<expr>
 ///bc_thermal_hydraulics+T+desc Temperature (in K) of the fluid that enters the domain through the node.
-///bc_thermal_hydraulics+T+detail At least one `T`, `rho` or `T0` is needed, unless the problem is a transient with an initial condition `T_0`. It cannot be combined with `rho` or `p0` at the same node, and is normally paired with `v`, `mdot`, or `p`.
+///bc_thermal_hydraulics+T+detail At least one `T`, `rho`, `T0` or HEM `h` is needed, unless the problem is a transient with an initial condition `T_0`. It cannot be combined with `rho`, `h` or `p0` at the same node, and is normally paired with `v`, `mdot`, or `p`.
   } else if (strcmp(lhs, "T") == 0) {
     bc_data->type_phys = BC_TYPE_TH_TEMPERATURE;
     
 ///bc_thermal_hydraulics+rho+usage rho=<expr>
 ///bc_thermal_hydraulics+rho+desc Density (in kg/m^3) of the fluid that enters the domain through the node.
-///bc_thermal_hydraulics+rho+detail The temperature is computed from the density and the node's pressure. It cannot be combined with `T`, `T0`, or `p0` at the same node.
+///bc_thermal_hydraulics+rho+detail The temperature is computed from the density and the node's pressure. It cannot be combined with `T`, `h`, `T0`, or `p0` at the same node.
   } else if (strcmp(lhs, "rho") == 0) {
     bc_data->type_phys = BC_TYPE_TH_DENSITY;
+
+///bc_thermal_hydraulics+h+usage h=<expr>
+///bc_thermal_hydraulics+h+desc Specific static enthalpy (J/kg) of fluid entering through an endpoint, with `TWO_PHASE_MODEL HEM`.
+///bc_thermal_hydraulics+h+detail Evaluated with the local pressure; supports liquid, equilibrium mixtures and vapor within the HEM property domain. Pair with `mdot`, `v` or `p`. With `v`, entering density is evaluated at this stream state, not the heated node state.
+///bc_thermal_hydraulics+h+detail Mutually exclusive with `T`, `rho`, `T0` or `p0`. Only incoming flow brings the prescribed enthalpy; outgoing flow uses the local nodal enthalpy.
+  } else if (strcmp(lhs, "h") == 0) {
+    if (!thermal_hydraulics.hem) {
+      feenox_push_error_message("enthalpy boundary 'h' requires TWO_PHASE_MODEL HEM");
+      return FEENOX_ERROR;
+    }
+    bc_data->type_phys = BC_TYPE_TH_ENTHALPY;
 
 ///bc_thermal_hydraulics+v+usage v=<expr>
 ///bc_thermal_hydraulics+v+desc Velocity (in m/s) of the fluid entering the domain through the node.

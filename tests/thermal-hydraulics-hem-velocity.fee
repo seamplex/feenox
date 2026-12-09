@@ -1,0 +1,15 @@
+# The heated inlet node is not the prescribed entering-stream state.
+DEFAULT_ARGUMENT_VALUE 1 inlet
+DEFAULT_ARGUMENT_VALUE 2 outlet
+DEFAULT_ARGUMENT_VALUE 3 0
+PROBLEM thermal_hydraulics TWO_PHASE_MODEL HEM MESH thermal-hydraulics-hem-heated.msh
+g_z = 0
+MATERIAL pipe A=0.01 D_h=0.1 f=0.02 q=1e6
+BC $1 h=1.5e6 v=1
+# An outgoing stream must not impose this deliberately different enthalpy.
+BC $2 p=1e6 h=1e5
+SOLVE_PROBLEM
+inlet_position = $3
+outlet_position = 2-inlet_position
+mass_flow = abs(mdot(inlet_position,0,0))
+PRINT %.12g p(inlet_position,0,0) mass_flow rho(inlet_position,0,0) abs(mass_flow*(h(outlet_position,0,0)-1.5e6)-20000)/20000

@@ -8,10 +8,11 @@
 
 ## Thermal-hydraulics: thermodynamic foundation for HEM
 
-The current model remains single-phase IF97 region-1 liquid water. Pressure and
-temperature are the nodal primary unknowns; pipe mass flows and nodal mass and
-internal-energy inventories retain their existing equations. No fluid/model
-selection keywords or two-phase network equations are enabled yet.
+The default model remains single-phase IF97 region-1 liquid water with nodal
+pressure and temperature unknowns. Opt-in `TWO_PHASE_MODEL HEM` instead uses
+pressure and specific enthalpy in the restricted steady solver described below.
+Pipe mass flows and nodal mass and internal-energy inventories retain their
+existing balance equations.
 
 The internal fluid interface in
 [`thermal_hydraulics.h`](../src/pdes/thermal_hydraulics/thermal_hydraulics.h)
@@ -26,7 +27,7 @@ functions, without changing their formulas, validity warnings or error handling.
 
 The fluid also provides checked `saturation(p, &saturation)` and
 `state_ph(p, h, &state)` callbacks. These are internal property interfaces, not
-input keywords, and are not yet used by the network solver.
+input keywords. The opt-in HEM solver uses `state_ph` for its nodal states.
 
 `saturation` returns liquid and vapor states at the same pressure and saturation
 temperature, using IF97 regions 1, 2 and 4.
@@ -69,10 +70,94 @@ failure. The existing unchecked liquid `state_pT` retains its original
 behavior. The separate low-level `thermal_hydraulics_if97_vapor_state_pT`
 evaluates region 2; its caller must supply a valid region-2 pressure/temperature.
 
-Model selection, pressure-enthalpy network unknowns, two-phase boundary
-conditions, mixture transport/friction and boiling heat transfer remain
-subsequent increments. No two-phase transport coefficients or mixture heat
-capacity are inferred from the existing liquid correlations.
+Two-phase entering boundary states, mixture transport/friction and boiling heat
+transfer remain subsequent increments. No two-phase transport coefficients or
+mixture heat capacity are inferred from the existing liquid correlations.
+
+### Opt-in steady pressure-enthalpy solver
+
+Select HEM in the first `PROBLEM` declaration:
+
+```fee
+PROBLEM thermal_hydraulics TWO_PHASE_MODEL HEM MESH pipe.msh
+MATERIAL pipe A=0.01 D_h=0.1 f=0.02 q=1.3e7
+BC inlet h=4e5 mdot=0.1
+BC outlet p=1e6
+SOLVE_PROBLEM
+```
+
+In this formulation, `p` and `h` are primary nodal fields, while `T`, `rho`,
+`quality` and `void_fraction` come from the pressure-enthalpy property evaluator.
+`v` and `mdot` retain their existing meanings. `WRITE_RESULTS` includes the
+derived temperature and phase fractions; `temperature` and `enthalpy` remain
+aliases for `T` and `h`. Without model selection, the original primary fields,
+outputs and solver behavior are unchanged.
+
+The current solver intentionally supports only:
+
+ * steady plain pipes, without branching or configured point components;
+ * a finite positive prescribed Darcy factor `f` on every element, avoiding
+   an implicit choice of mixture viscosity or two-phase friction correlation;
+ * endpoint pressure and flow boundaries (`p`, `mdot` or `v`), with existing
+   `T` or `rho` conditions specifying subcooled-liquid entering streams, or `h`
+   (J/kg) specifying liquid, equilibrium-mixture or vapor entering streams;
+ * prescribed volumetric power `q` (W/m³) and wall heat flux `q_wall` (W/m²),
+   positive for heating and negative for cooling; the sources add, and
+   `q_wall` uses `P_h` (m), defaulting to `4*A/D_h`;
+ * the checked property pressure domain documented above.
+
+Transients, heat structures, pumps, configured junctions (including point
+material junction models), stagnation conditions, wall temperature `T_wall`
+and heat-transfer coefficient `h_wall` are rejected explicitly. There is no
+implicit boiling/condensation heat-transfer correlation or quality boundary
+keyword. This is discrete pipe verification, not two-phase network validation.
+
+Boundary `h` is specific **static** enthalpy at the local pressure, not a nodal
+Dirichlet constraint or a stagnation quantity. Only entering flow carries the
+prescribed value; outgoing flow carries the solved nodal enthalpy. The inlet
+half control volume receives its share of heating, so even the inlet nodal
+enthalpy can differ from the prescribed stream enthalpy. With `h` and `v`,
+mass flow uses the entering-stream density at `(p,h_bc)`, not the heated
+nodal density. Do not combine `h` with `T`, `rho`, `p0` or `T0`; `h` requires HEM.
+
+Existing `p_guess` and `T_guess` functions still specify pressure and temperature;
+an explicit `T_guess` converts a valid subcooled-liquid `(p,T)` state to `(p,h)`.
+Alternatively, HEM accepts `h_guess(x,y,z)` in J/kg, mutually exclusive with
+`T_guess`. Without either thermal guess, prescribed boundary enthalpies are
+averaged when available; otherwise the existing temperature guess is used.
+Boundary temperatures/densities must also identify a supported subcooled-liquid
+state. Invalid input or initial states give explicit diagnostics. Invalid
+pressure-enthalpy Newton trial states are reported through PETSc SNES function
+domain errors, allowing the line search to reduce the step. Their temporary
+property diagnostics are removed from the error stack; terminal nonlinear
+failure is still reported through the standard solver diagnostic.
+
+[`thermal-hydraulics-hem.fee`](../tests/thermal-hydraulics-hem.fee), driven by
+[`thermal_hydraulics.sh`](../tests/thermal_hydraulics.sh), compares all nodal
+`p,T,h,rho,mdot,v` values against the default solver. Twelve cases cover forward
+and reverse flow, temperature/density and velocity/mass-flow boundaries,
+several subcooled states, prescribed heating and non-default initial guesses. Each value must agree
+within `1e-9*(1+abs(reference))`. Additional tests assert explicit unsupported-input
+diagnostics, nonlinear rejection of out-of-domain trial states, zero phase
+fractions and the expected result-field names.
+
+[`thermal-hydraulics-hem-heated.fee`](../tests/thermal-hydraulics-hem-heated.fee)
+checks boiling from subcooled liquid through the dome into superheated vapor,
+and cooling through both reverse transitions, in both flow directions.
+Volumetric, wall-flux and combined sources are covered, along with adiabatic
+liquid and vapor streams. The sum of normalized errors must stay below `1e-7`:
+all nodal enthalpies follow the prescribed discrete heating profile, every
+pipe carries the specified mass flow, the pressure drop includes Darcy friction
+and density-change acceleration, and the full stream-to-outlet enthalpy rise
+balances the full pipe power, including the heated inlet half-cell.
+Endpoint phase fractions and the presence of mixture nodes are also required.
+[`thermal-hydraulics-hem-velocity.fee`](../tests/thermal-hydraulics-hem-velocity.fee)
+checks mixture-stream velocity using an independent unheated state at the
+solved inlet pressure (relative mass-flow tolerance `1e-8`), and verifies that a
+different outgoing `h` does not constrain the energy solution. Pressure-inlet
+cases also verify `h` with a prescribed negative outgoing mass flow in both
+directions; their initial flow seed is taken from the outgoing flow when no
+positive inflow is prescribed.
 
 ### Thermodynamic property verification
 

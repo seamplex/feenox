@@ -1,0 +1,8 @@
+PROBLEM thermal_hydraulics TWO_PHASE_MODEL HEM MESH relap7-pipe.msh
+g_z = 0
+MATERIAL pipe A=8.78882e-5 D_h=0.01179 f=0.02
+BC inlet T=400 mdot=0.3
+BC outlet p=1e6
+SOLVE_PROBLEM
+PRINT abs(quality(0,0,0))+abs(quality(2,0,0))+abs(void_fraction(0,0,0))+abs(void_fraction(2,0,0))
+WRITE_RESULTS FILE thermal-hydraulics-hem-fields.vtu

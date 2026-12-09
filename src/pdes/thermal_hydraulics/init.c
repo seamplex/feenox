@@ -48,20 +48,32 @@ int feenox_problem_parse_time_init_thermal_hydraulics(void) {
   // pipes are topologically 1D but live in 1, 2 or 3D space (default 3D, see the manual)
   feenox.pde.embedded_mesh = 1;
   
-  // pressure and temperature at the nodes are the primary nodal unknowns
+  // pressure and a thermal state variable are the primary nodal unknowns
   // the mass flow at the elements is also an unknown but it is not a nodal dof
   feenox.pde.dofs = 2;
   feenox_check_alloc(feenox.pde.unknown_name = calloc(feenox.pde.dofs, sizeof(char *)));
 ///re_thermal_hydraulics+p+description The pressure field\ $p(x)$ in Pa. This is a primary unknown of the problem.
   feenox_check_alloc(feenox.pde.unknown_name[0] = strdup("p"));
-///re_thermal_hydraulics+T+description The temperature field\ $T(x)$ in K. This is a primary unknown of the problem.
-  feenox_check_alloc(feenox.pde.unknown_name[1] = strdup("T"));
+///re_thermal_hydraulics+T+description The temperature field\ $T(x)$ in K. Primary by default, derived from pressure and enthalpy with HEM.
+  feenox_check_alloc(feenox.pde.unknown_name[1] = strdup(thermal_hydraulics.hem ? "h" : "T"));
   feenox_call(feenox_problem_define_solutions());
+  if (thermal_hydraulics.hem) {
+    thermal_hydraulics.h_function = feenox.pde.solution[1];
+    feenox_call(feenox_problem_define_solution_function("T", &thermal_hydraulics.T_function, FEENOX_SOLUTION_NOT_GRADIENT));
+///re_thermal_hydraulics+quality+description Vapor mass fraction, available with HEM.
+    feenox_call(feenox_problem_define_solution_function("quality", &thermal_hydraulics.quality_function, FEENOX_SOLUTION_NOT_GRADIENT));
+///re_thermal_hydraulics+void_fraction+description Vapor volume fraction with equal phase velocities, available with HEM.
+    feenox_call(feenox_problem_define_solution_function("void_fraction", &thermal_hydraulics.void_fraction_function, FEENOX_SOLUTION_NOT_GRADIENT));
+  } else {
+    thermal_hydraulics.T_function = feenox.pde.solution[1];
+  }
 
 ///re_thermal_hydraulics+rho+description The density field\ $\rho(x)$ in kg/m^3. This is a secondary unknown of the problem.
   feenox_call(feenox_problem_define_solution_function("rho", &thermal_hydraulics.rho_function, FEENOX_SOLUTION_NOT_GRADIENT));
-///re_thermal_hydraulics+h+description The specific enthalpy field\ $h(x)$ in J/kg. This is a secondary unknown of the problem.
-  feenox_call(feenox_problem_define_solution_function("h", &thermal_hydraulics.h_function, FEENOX_SOLUTION_NOT_GRADIENT));
+///re_thermal_hydraulics+h+description The specific enthalpy field\ $h(x)$ in J/kg. Secondary by default, a primary unknown with HEM.
+  if (!thermal_hydraulics.hem) {
+    feenox_call(feenox_problem_define_solution_function("h", &thermal_hydraulics.h_function, FEENOX_SOLUTION_NOT_GRADIENT));
+  }
 ///re_thermal_hydraulics+v+description The velocity field\ $v(x)$ in m/s along the direction of the pipe elements, averaged at the nodes.
   feenox_call(feenox_problem_define_solution_function("v", &thermal_hydraulics.v_function, FEENOX_SOLUTION_NOT_GRADIENT));
 ///re_thermal_hydraulics+mdot+description The mass flow field\ $\dot{m}(x)$ in kg/s along the direction of the pipe elements, averaged at the nodes.
@@ -148,6 +160,12 @@ int feenox_problem_parse_time_init_thermal_hydraulics(void) {
 int feenox_problem_init_runtime_thermal_hydraulics(void) {
   
 #ifdef HAVE_PETSC
+
+  if (thermal_hydraulics.hem && (feenox_special_var_value(end_time) != 0 ||
+      thermal_hydraulics.heat_structures != NULL || thermal_hydraulics.points != NULL)) {
+    feenox_push_error_message("HEM currently supports only steady plain pipes without heat structures or point components");
+    return FEENOX_ERROR;
+  }
   
   if (feenox.mpi_size > 1) {
     feenox_push_error_message("thermal_hydraulics cannot be run in parallel (yet)");
@@ -324,6 +342,10 @@ int feenox_problem_init_runtime_thermal_hydraulics(void) {
       feenox_push_error_message("node %ld does not belong to any pipe", mesh->node[j].tag);
       return FEENOX_ERROR;
     }
+    if (thermal_hydraulics.hem && node->n_pipes > 2) {
+      feenox_push_error_message("HEM does not support branching nodes yet (node %ld)", mesh->node[j].tag);
+      return FEENOX_ERROR;
+    }
     feenox_check_alloc(node->pipe = calloc(node->n_pipes, sizeof(size_t)));
     feenox_check_alloc(node->sign = calloc(node->n_pipes, sizeof(int)));
     node->n_pipes = 0;
@@ -349,7 +371,13 @@ int feenox_problem_init_runtime_thermal_hydraulics(void) {
   
   // secondary fields
   feenox_call(feenox_problem_fill_aux_solution(thermal_hydraulics.rho_function));
-  feenox_call(feenox_problem_fill_aux_solution(thermal_hydraulics.h_function));
+  if (thermal_hydraulics.hem) {
+    feenox_call(feenox_problem_fill_aux_solution(thermal_hydraulics.T_function));
+    feenox_call(feenox_problem_fill_aux_solution(thermal_hydraulics.quality_function));
+    feenox_call(feenox_problem_fill_aux_solution(thermal_hydraulics.void_fraction_function));
+  } else {
+    feenox_call(feenox_problem_fill_aux_solution(thermal_hydraulics.h_function));
+  }
   feenox_call(feenox_problem_fill_aux_solution(thermal_hydraulics.v_function));
   feenox_call(feenox_problem_fill_aux_solution(thermal_hydraulics.mdot_function));
   
