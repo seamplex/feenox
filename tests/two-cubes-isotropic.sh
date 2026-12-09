@@ -23,3 +23,12 @@ exitifwrong $?
 answer two-cubes-isotropic-materials.fee "10.2"
 exitifwrong $?
 
+answer two-cubes-isotropic-mixed.fee "10.2"
+exitifwrong $?
+
+answerzero two-cubes-sigma-max.fee
+exitifwrong $?
+
+answerzero two-cubes-find-extrema-implicit.fee
+exitifwrong $?
+
