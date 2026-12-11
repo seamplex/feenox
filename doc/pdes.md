@@ -159,6 +159,29 @@ cases also verify `h` with a prescribed negative outgoing mass flow in both
 directions; their initial flow seed is taken from the outgoing flow when no
 positive inflow is prescribed.
 
+[`thermal-hydraulics-hem-refinement.fee`](../tests/thermal-hydraulics-hem-refinement.fee)
+reuses the heated-pipe conservation checks on 20, 40, 80, 160 and 320 elements,
+for heating and cooling in both flow directions. Besides discrete conservation
+below `1e-7`, it checks convergence of the signed streamwise pressure drop and
+both phase-transition locations. Locations are extrapolated from the nearest
+two **unclipped mixture** qualities at each edge of the dome, measured from
+the entering endpoint.
+
+Successive grid differences must retain their sign and shrink by a factor
+between `0.35` and `0.7` (approximately first order). The last pressure-drop
+change must be below 1% of the finest value, and each transition-location
+change below 0.01 m. The maximum enthalpy error relative to the continuum
+profile `h_in + q*A*s/mdot`, normalized by the full enthalpy rise, must agree
+with `1/(2*N)` within `1e-8`: the discrete inlet half-cell causes a first-order
+offset which vanishes under refinement. The outlet still satisfies the exact
+full-power balance.
+
+These are self-convergence and continuum-energy checks, not an independent
+pressure/phase benchmark or experimental validation. In the current cases the
+320-element pressure correction is below 0.1 Pa and the transition correction
+is about 0.003125 m. Meshes are generated in a temporary file and cleaned up
+by the test runner.
+
 ### Thermodynamic property verification
 
 After bootstrapping/configuring, run:

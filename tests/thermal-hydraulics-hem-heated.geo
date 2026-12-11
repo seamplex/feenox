@@ -1,2 +1,5 @@
 Include "relap7-pipe.geo";
-Transfinite Curve{1} = 21;
+If (!Exists(N))
+  N = 20;
+EndIf
+Transfinite Curve{1} = N+1;

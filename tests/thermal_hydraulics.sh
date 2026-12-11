@@ -138,6 +138,106 @@ for ends in "inlet outlet 1" "outlet inlet (0-1)"; do
   ' || { echo "HEM velocity/stream-density or outgoing-enthalpy error: ${heated}"; exit 1; }
 done
 
+checkhemrefinement() {
+  echo "Checking HEM mesh refinement: $*"
+  levels=$(
+    for cells in 20 40 80 160 320; do
+      gmsh -v 0 -1 -setnumber N "${cells}" "${dir}/thermal-hydraulics-hem-heated.geo" -o "${refinement_mesh}" || exit $?
+      fields=$(${feenox} "${dir}/thermal-hydraulics-hem-refinement.fee" "$@" \
+        0 "mdot=0.1" "${phase_in}" "${phase_out}" "${cells}" "${refinement_mesh}") || exit $?
+      printf '%s\n' "${fields}" | awk -v n="${cells}" -v reverse="${reverse}" \
+        -v phase_in="${phase_in}" -v phase_out="${phase_out}" -v h_in="$4" '
+        function abs(x) {return x<0 ? -x : x}
+        function numeric(x) {return x ~ /^[+-]?([0-9]+[.]?[0-9]*|[.][0-9]+)([eE][+-]?[0-9]+)?$/}
+        NR==1 {if (NF!=1 || !numeric($1) || $1<0 || $1>1e-7) bad=1; conservation=$1; next}
+        {
+          if (NF!=7) bad=1
+          for (j=1;j<=NF;j++) if (!numeric($j)) bad=1
+          s=reverse ? 2-$1 : $1
+          i=int(s*n/2+0.5)
+          if (i<0 || i>n || seen[i]++) bad=1
+          p[i]=$4; quality[i]=$7; count++
+          # The continuum profile starts at the entering stream enthalpy.
+          rise=phase_in==0 ? 2.6e6 : -2.6e6
+          error=abs($5-h_in-rise*s/2)/abs(rise)
+          if (error>continuum_error) continuum_error=error
+        }
+        END {
+          for (i=0;i<=n;i++) {
+            if (!seen[i] || quality[i]<0 || quality[i]>1) bad=1
+            if (i>0 && (quality[i]-quality[i-1])*(phase_out-phase_in)<0) bad=1
+            if (quality[i]>0 && quality[i]<1) {
+              if (!mixture++) first=i
+              last=i
+            }
+          }
+          if (count!=n+1 || mixture<2 || quality[0]!=phase_in || quality[n]!=phase_out) bad=1
+          if (bad) {print "invalid refinement fields at N=" n > "/dev/stderr"; exit 1}
+          # Extrapolate the two nearest unclipped mixture qualities to each
+          # saturation endpoint; using clipped nodes would lock it to the mesh.
+          slope_in=(quality[first+1]-quality[first])/(2/n)
+          slope_out=(quality[last]-quality[last-1])/(2/n)
+          if (slope_in==0 || slope_out==0) {
+            print "zero mixture-quality slope at N=" n > "/dev/stderr"; exit 1
+          }
+          entry=2*first/n+(quality[0]-quality[first])/slope_in
+          leave=2*last/n+(quality[n]-quality[last])/slope_out
+          if (!(entry>0 && entry<leave && leave<2)) {
+            print "invalid phase-transition locations at N=" n > "/dev/stderr"; exit 1
+          }
+          printf "%d %.15g %.15g %.15g %.15g %.15g\n",n,p[0]-p[n],entry,leave,conservation,continuum_error
+        }
+      ' || exit $?
+    done
+  ) || exit $?
+  printf '%s\n' "${levels}"
+  printf '%s\n' "${levels}" | awk '
+    function abs(x) {return x<0 ? -x : x}
+    {
+      if (NF!=6 || $1!=20*2^(NR-1)) bad=1
+      if (abs($6-1/(2*$1))>1e-8) {
+        print "continuum enthalpy error differs from the inlet half-cell offset at N=" $1
+        bad=1
+      }
+      for (j=2;j<=4;j++) value[NR,j]=$j
+    }
+    END {
+      if (NR!=5) bad=1
+      for (j=2;j<=4;j++) {
+        for (i=2;i<=4;i++) {
+          coarse=value[i,j]-value[i-1,j]
+          fine=value[i+1,j]-value[i,j]
+          ratio=coarse==0 ? 0 : fine/coarse
+          if (ratio<0.35 || ratio>0.7) {
+            print "non-first-order refinement at level",i,"column",j,"ratio",ratio
+            bad=1
+          }
+        }
+        correction=abs(value[5,j]-value[4,j])
+        limit=j==2 ? 0.01*abs(value[5,j]) : 0.01
+        if (correction>limit) {print "finest-grid correction too large in column",j; bad=1}
+      }
+      exit bad
+    }
+  ' || exit 1
+}
+refinement_mesh=$(mktemp "${TMPDIR:-/tmp}/feenox-hem-refinement-XXXXXX.msh") || exit $?
+trap 'rm -f "${refinement_mesh}"' EXIT
+trap 'exit 1' HUP INT TERM
+for ends in "inlet outlet 1" "outlet inlet (0-1)"; do
+  set -- ${ends}
+  reverse=0
+  if [ "$1" = outlet ]; then reverse=1; fi
+  phase_in=0
+  phase_out=1
+  checkhemrefinement "$1" "$2" "$3" 4e5 1.3e7
+  phase_in=1
+  phase_out=0
+  checkhemrefinement "$1" "$2" "$3" 3e6 "(0-1.3e7)"
+done
+rm -f "${refinement_mesh}"
+trap - EXIT HUP INT TERM
+
 for ends in "outlet inlet 1" "inlet outlet (0-1)"; do
   set -- ${ends}
   pressure_inlet=$(${feenox} ${dir}/thermal-hydraulics-hem.fee "TWO_PHASE_MODEL HEM" "$1" "$2" \

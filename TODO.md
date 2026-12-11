@@ -75,6 +75,11 @@
        inversion and saturation crossings; heated-pipe integration tests
        cross both saturation boundaries in both flow directions
    - verify mass, momentum and energy conservation at each increment
+     - heated/cooled HEM pipes verified on 20/40/80/160/320 elements in both
+       directions: first-order pressure-drop and phase-location
+       self-convergence, continuum enthalpy error and discrete conservation
+     - solver-level saturated/near-endpoint inlet limits and vertical-pipe
+       gravity verification remain before branching and transient HEM
    - add benchmark validation as the implementation matures
    - add slip, drift-flux and other advanced closures afterward
  * thermal-hydraulics dump and restart
