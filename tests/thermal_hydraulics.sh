@@ -138,6 +138,35 @@ for ends in "inlet outlet 1" "outlet inlet (0-1)"; do
   ' || { echo "HEM velocity/stream-density or outgoing-enthalpy error: ${heated}"; exit 1; }
 done
 
+for ends in "inlet outlet 1" "outlet inlet (0-1)"; do
+  set -- ${ends}
+  for quality in 0 1e-8 "(1-1e-8)" 1; do
+    checkbaseline thermal-hydraulics-hem-saturation.fee 1e-7 "$1" "$2" "$3" "${quality}"
+  done
+  for quality in 0 1; do
+    for offset in 1 "(0-1)"; do
+      checkbaseline thermal-hydraulics-hem-saturation.fee 1e-7 "$1" "$2" "$3" "${quality}" "${offset}"
+    done
+    for source in 1e5 "(0-1e5)"; do
+      checkbaseline thermal-hydraulics-hem-saturation.fee 1e-7 "$1" "$2" "$3" "${quality}" 0 "${source}"
+    done
+  done
+done
+
+vertical_mesh=$(mktemp "${TMPDIR:-/tmp}/feenox-hem-vertical-XXXXXX.msh") || exit $?
+trap 'rm -f "${vertical_mesh}"' EXIT
+trap 'exit 1' HUP INT TERM
+gmsh -v 0 -1 -setnumber Vertical 1 "${dir}/thermal-hydraulics-hem-heated.geo" -o "${vertical_mesh}" || exit $?
+for ends in "inlet outlet 1" "outlet inlet (0-1)"; do
+  set -- ${ends}
+  checkbaseline thermal-hydraulics-hem-heated.fee 1e-7 "$1" "$2" "$3" 4e5 1.3e7 0 "mdot=0.1" 0 1 20 "${vertical_mesh}" 1
+  checkbaseline thermal-hydraulics-hem-heated.fee 1e-7 "$1" "$2" "$3" 3e6 "(0-1.3e7)" 0 "mdot=0.1" 1 0 20 "${vertical_mesh}" 1
+  checkbaseline thermal-hydraulics-hem-heated.fee 1e-7 "$1" "$2" "$3" 4e5 0 0 "mdot=0.1" 0 0 20 "${vertical_mesh}" 1
+  checkbaseline thermal-hydraulics-hem-heated.fee 1e-7 "$1" "$2" "$3" 3e6 0 0 "mdot=0.1" 1 1 20 "${vertical_mesh}" 1
+done
+rm -f "${vertical_mesh}"
+trap - EXIT HUP INT TERM
+
 checkhemrefinement() {
   echo "Checking HEM mesh refinement: $*"
   levels=$(

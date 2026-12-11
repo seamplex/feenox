@@ -182,6 +182,36 @@ pressure/phase benchmark or experimental validation. In the current cases the
 is about 0.003125 m. Meshes are generated in a temporary file and cleaned up
 by the test runner.
 
+[`thermal-hydraulics-hem-saturation.fee`](../tests/thermal-hydraulics-hem-saturation.fee)
+verifies solver-level saturated-liquid/vapor and near-endpoint entering states,
+with qualities `0`, `1e-8`, `1-1e-8` and `1`, in both flow directions.
+The entering endpoint prescribes `p=1e6` and `h`; the other endpoint prescribes
+outgoing mass flow. Fixing the entering pressure avoids confusing a pressure
+shift with an inlet phase-limit error.
+
+At 1 MPa the checked IF97 saturation references are `T_sat=453.03563239146661`
+K, `h_f=762682.84433541063` J/kg and `h_g=2777119.5376846618` J/kg.
+These regression values complement, rather than replace, the published
+property reference tests. The solver tests check inlet temperature, homogeneous
+density and void fraction against the saturation pair, and inlet quality with
+absolute tolerance `1e-11` so that clipping a `1e-8` mixture to a pure phase
+cannot pass. They also test enthalpies 1 J/kg on either side of both saturation
+endpoints, and positive/negative heat sources starting from either endpoint.
+The heated inlet half-cell is included in the expected state; outside the dome
+the inlet temperature must lie on the correct side of saturation.
+Every case retains the discrete mass, momentum and full-power checks, with
+the combined normalized error below `1e-7`, and bounds on density and fractions.
+
+The heated-pipe geometry also supports vertical orientation. Eight additional
+cases cover upward/downward boiling and condensation, and adiabatic liquid
+and vapor, with `g_z=-9.81` m/s². The independent pressure balance sums
+Darcy friction, density-change acceleration and
+`9.81*rho_mean*dz`, and checks each segment as well as the overall pressure
+difference. Mass and the existing static-enthalpy/source energy balance are
+checked as in the horizontal cases; no new potential/kinetic-energy or
+heat-transfer model is introduced. The combined normalized error must remain
+below `1e-7`. Vertical meshes are temporary and cleaned up by the runner.
+
 ### Thermodynamic property verification
 
 After bootstrapping/configuring, run:

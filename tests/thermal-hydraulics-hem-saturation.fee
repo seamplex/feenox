@@ -1,0 +1,50 @@
+# Fixed entering pressure makes the inlet saturation reference unambiguous.
+DEFAULT_ARGUMENT_VALUE 1 inlet
+DEFAULT_ARGUMENT_VALUE 2 outlet
+DEFAULT_ARGUMENT_VALUE 3 1
+DEFAULT_ARGUMENT_VALUE 4 0
+DEFAULT_ARGUMENT_VALUE 5 0
+DEFAULT_ARGUMENT_VALUE 6 0
+PROBLEM thermal_hydraulics TWO_PHASE_MODEL HEM MESH thermal-hydraulics-hem-heated.msh
+g_z = 0
+area = 0.01
+flow = 0.1
+source = $6
+# Checked IF97 regions 1/2/4 at 1 MPa; these are solver regression references.
+T_sat = 453.03563239146661
+h_f = 762682.84433541063
+h_g = 2777119.5376846618
+rho_f = 887.12745167477908
+rho_g = 5.1453858531826837
+h_in = h_f+$4*(h_g-h_f)+$5
+MATERIAL pipe A=area D_h=0.1 f=0.02 q=source
+BC $1 p=1e6 h=h_in
+BC $2 mdot=(0-flow)
+SOLVE_PROBLEM
+
+inlet_position = if($3>0,0,2)
+outlet_position = 2-inlet_position
+distance(s) = if($3>0,s,2-s)
+expected_h(s) = h_in+source*area*min(2,distance(s)+0.05)/flow
+enthalpy_error = sum(abs(h(0.1*i,0,0)-expected_h(0.1*i))/3e6,i,0,20)
+mass_error = sum(abs(mdot(0.1*i,0,0)/($3*flow)-1),i,0,20)
+mean_density(i) = (rho(0.1*(i-1),0,0)+rho(0.1*i,0,0))/2
+drop(i) = 0.02*($3*flow)*flow/(2*mean_density(i)*area^2)+flow^2/area^2*(1/rho(0.1*i,0,0)-1/rho(0.1*(i-1),0,0))
+momentum_error = abs(p(0,0,0)-p(2,0,0)-sum(drop(i),i,1,20))/1000
+energy_error = abs(flow*(h(outlet_position,0,0)-h_in)-source*area*2)/(1+abs(source*area*2))
+raw_quality = (expected_h(inlet_position)-h_f)/(h_g-h_f)
+expected_quality = min(1,max(0,raw_quality))
+phase_error = 1e4*abs(quality(inlet_position,0,0)-expected_quality)
+IF (raw_quality>0|raw_quality=0)&(raw_quality<1|raw_quality=1)
+  expected_rho = 1/((1-expected_quality)/rho_f+expected_quality/rho_g)
+  expected_void = (expected_quality/rho_g)*expected_rho
+  phase_error = phase_error+abs(rho(inlet_position,0,0)/expected_rho-1)+abs(void_fraction(inlet_position,0,0)-expected_void)+abs(T(inlet_position,0,0)/T_sat-1)
+ELSE
+  IF raw_quality<0
+    phase_error = phase_error+if(T(inlet_position,0,0)<T_sat,0,1)
+  ELSE
+    phase_error = phase_error+if(T(inlet_position,0,0)>T_sat,0,1)
+  ENDIF
+ENDIF
+bounds_error = sum(if(quality(0.1*i,0,0)>-1e-14&quality(0.1*i,0,0)<1+1e-14&void_fraction(0.1*i,0,0)>-1e-14&void_fraction(0.1*i,0,0)<1+1e-14&rho(0.1*i,0,0)>0,0,1),i,0,20)
+PRINT enthalpy_error+mass_error+momentum_error+energy_error+phase_error+bounds_error

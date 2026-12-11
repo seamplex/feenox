@@ -74,12 +74,16 @@
      - property tests cover both limits, mixture identities, stable-branch
        inversion and saturation crossings; heated-pipe integration tests
        cross both saturation boundaries in both flow directions
+     - solver-level fixed-pressure inlet tests cover qualities 0/1,
+       1e-8/1-1e-8, enthalpies on both sides of saturation, and heating/cooling
+       from both endpoints in both flow directions
    - verify mass, momentum and energy conservation at each increment
      - heated/cooled HEM pipes verified on 20/40/80/160/320 elements in both
        directions: first-order pressure-drop and phase-location
        self-convergence, continuum enthalpy error and discrete conservation
-     - solver-level saturated/near-endpoint inlet limits and vertical-pipe
-       gravity verification remain before branching and transient HEM
+     - upward/downward boiling/condensing and adiabatic liquid/vapor pipes
+       verify each momentum segment and total pressure balance with gravity,
+       friction and acceleration; branching and transient HEM remain
    - add benchmark validation as the implementation matures
    - add slip, drift-flux and other advanced closures afterward
  * thermal-hydraulics dump and restart
