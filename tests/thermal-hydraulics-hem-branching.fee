@@ -1,0 +1,59 @@
+# Ideal tee: two prescribed streams mix, or the main stream splits.
+DEFAULT_ARGUMENT_VALUE 1 0
+DEFAULT_ARGUMENT_VALUE 2 4e5
+DEFAULT_ARGUMENT_VALUE 3 3e6
+DEFAULT_ARGUMENT_VALUE 4 0
+DEFAULT_ARGUMENT_VALUE 5 thermal-hydraulics-tee.msh
+DEFAULT_ARGUMENT_VALUE 6 1
+DEFAULT_ARGUMENT_VALUE 7 1
+DEFAULT_ARGUMENT_VALUE 8 "unused=0"
+DEFAULT_ARGUMENT_VALUE 9 "h=h1 mdot=flow1"
+DEFAULT_ARGUMENT_VALUE 10 "h=h2 mdot=flow2"
+DEFAULT_ARGUMENT_VALUE 11 "p=1e6"
+PROBLEM thermal_hydraulics TWO_PHASE_MODEL HEM DIM 2 MESH $5
+g_y = 0
+area = 0.01
+flow1 = 0.1
+flow2 = 0.2
+flow_main = flow1+flow2
+h1 = $2
+h2 = $3
+source = $4
+branch_length = sqrt(1.25)
+MATERIAL branch A=area D_h=0.1 f=0.02 q=source
+MATERIAL main A=area D_h=0.1 f=0.02 q=source
+BC in1 $9
+BC in2 $10
+BC out $11
+$8
+SOLVE_PROBLEM
+
+# mdot is a signed nodal average: avoid the tee when checking each stream.
+mass_error = sum(abs(mdot(i/4,0.5*i/4)/($6*(1-2*$1)*flow1)-1),i,0,3)
+mass_error = mass_error+sum(abs(mdot(i/4,1-0.5*i/4)/((1-2*$1)*flow2)-1),i,0,3)
+mass_error = mass_error+sum(abs(mdot(1+0.25*i,0.5)/($7*(1-2*$1)*flow_main)-1),i,1,8)
+mass_error = mass_error+abs(mdot(1,0.5)-(1-2*$1)*($6*flow1+flow2+$7*flow_main)/3)/flow_main
+
+heat_total = source*area*(2*branch_length+2)
+IF $1=0
+  energy_error = abs(flow_main*h(3,0.5)-flow1*$2-flow2*$3-heat_total)/(1+abs(flow1*$2+flow2*$3)+abs(heat_total))
+  # The tee owns half a cell from each incident pipe, not a separate component.
+  expected_mix = (flow1*$2+flow2*$3+source*area*(2*branch_length+0.125))/flow_main
+  mixing_error = abs(h(1,0.5)-expected_mix)/3e6
+ELSE
+  energy_error = abs(flow1*h(0,0)+flow2*h(0,1)-flow_main*$2-heat_total)/(1+abs(flow_main*$2)+abs(heat_total))
+  expected_mix = $2+source*area*(2+branch_length/4)/flow_main
+  mixing_error = abs(h(1,0.5)-expected_mix)/3e6
+ENDIF
+
+branch1_density(i) = (rho((i-1)/4,0.5*(i-1)/4)+rho(i/4,0.5*i/4))/2
+branch2_density(i) = (rho((i-1)/4,1-0.5*(i-1)/4)+rho(i/4,1-0.5*i/4))/2
+main_density(i) = (rho(1+0.25*(i-1),0.5)+rho(1+0.25*i,0.5))/2
+branch1_drop(i) = 0.02*branch_length/4/0.1*(1-2*$1)*flow1^2/(2*branch1_density(i)*area^2)+flow1^2/area^2*(1/rho(i/4,0.5*i/4)-1/rho((i-1)/4,0.5*(i-1)/4))
+branch2_drop(i) = 0.02*branch_length/4/0.1*(1-2*$1)*flow2^2/(2*branch2_density(i)*area^2)+flow2^2/area^2*(1/rho(i/4,1-0.5*i/4)-1/rho((i-1)/4,1-0.5*(i-1)/4))
+main_drop(i) = 0.02*0.25/0.1*(1-2*$1)*flow_main^2/(2*main_density(i)*area^2)+flow_main^2/area^2*(1/rho(1+0.25*i,0.5)-1/rho(1+0.25*(i-1),0.5))
+momentum_error = sum(abs(p((i-1)/4,0.5*(i-1)/4)-p(i/4,0.5*i/4)-branch1_drop(i))/1000,i,1,4)
+momentum_error = momentum_error+sum(abs(p((i-1)/4,1-0.5*(i-1)/4)-p(i/4,1-0.5*i/4)-branch2_drop(i))/1000,i,1,4)
+momentum_error = momentum_error+sum(abs(p(1+0.25*(i-1),0.5)-p(1+0.25*i,0.5)-main_drop(i))/1000,i,1,8)
+PRINT mass_error+energy_error+mixing_error+momentum_error
+PRINT %.12g quality(1,0.5) void_fraction(1,0.5) T(1,0.5) h(1,0.5) p(1,0.5)

@@ -93,7 +93,6 @@ rejecthem "subcooled liquid" "TWO_PHASE_MODEL HEM" inlet outlet "T=700 mdot=0.3"
 rejecthem "subcooled liquid" "TWO_PHASE_MODEL HEM" inlet outlet "rho=1 v=1"
 rejecthem "saturation needs finite pressure" "TWO_PHASE_MODEL HEM" inlet outlet "T=400 mdot=0.3" 30e6
 rejecthem "saturation needs finite pressure" "TWO_PHASE_MODEL HEM" inlet outlet "T=400 mdot=0.3" 1e6 "f=0.02" "p_guess(x,y,z)=1"
-rejecthem "branching nodes" "TWO_PHASE_MODEL HEM" in1 out "T=400 mdot=0.3" 1e6 "f=0.02" "MATERIAL branch A=8.78882e-5" thermal-hydraulics-tee.msh
 rejecthem "requires TWO_PHASE_MODEL HEM" "DIM 3" inlet outlet "h=4e5 mdot=0.3"
 for thermal in "T=400" "rho=900"; do
   rejecthem "'h' conflicts" "TWO_PHASE_MODEL HEM" inlet outlet "h=4e5 ${thermal} mdot=0.3"
@@ -165,6 +164,66 @@ for ends in "inlet outlet 1" "outlet inlet (0-1)"; do
   checkbaseline thermal-hydraulics-hem-heated.fee 1e-7 "$1" "$2" "$3" 3e6 0 0 "mdot=0.1" 1 1 20 "${vertical_mesh}" 1
 done
 rm -f "${vertical_mesh}"
+trap - EXIT HUP INT TERM
+
+checkhembranching() {
+  echo "Checking ideal HEM branching: $*"
+  result=$(${feenox} "${dir}/thermal-hydraulics-hem-branching.fee" "$@") || exit $?
+  printf '%s\n' "${result}" | awk -v phase="${expected_phase}" '
+    function abs(x) {return x<0 ? -x : x}
+    function numeric(x) {return x ~ /^[+-]?([0-9]+[.]?[0-9]*|[.][0-9]+)([eE][+-]?[0-9]+)?$/}
+    {for (i=1;i<=NF;i++) if (!numeric($i)) bad=1}
+    NR==1 {if (NF!=1 || $1<0 || $1>1e-7) bad=1; next}
+    NR==2 {
+      if (NF!=5 || $1<0 || $1>1 || $2<0 || $2>1 || $5<9.99e5 || $5>1.001e6) bad=1
+      if (phase==0 || phase==1) {
+        if ($1!=phase || $2!=phase) bad=1
+      } else {
+        # Independent 1 MPa saturation pair; local tee pressure differs by
+        # less than 1 kPa, so its fractions agree within 1e-4.
+        x=($4-762682.84433541063)/(2777119.5376846618-762682.84433541063)
+        volume=(1-x)/887.12745167477908+x/5.1453858531826837
+        alpha=(x/5.1453858531826837)/volume
+        if (!($1>0 && $1<1) || abs($1-x)>1e-4 || abs($2-alpha)>1e-4 || abs($3-453.03563239146661)>0.05) bad=1
+      }
+    }
+    END {exit (bad || NR!=2)}
+  ' || { echo "HEM branching conservation/phase error: ${result}"; exit 1; }
+}
+branching_mesh=$(mktemp "${TMPDIR:-/tmp}/feenox-hem-branching-XXXXXX.msh") || exit $?
+trap 'rm -f "${branching_mesh}"' EXIT
+trap 'exit 1' HUP INT TERM
+for orientation in 0 1; do
+  gmsh -v 0 -1 -setnumber Orientation "${orientation}" "${dir}/thermal-hydraulics-hem-branching.geo" -o "${branching_mesh}" || exit $?
+  sign=1
+  if [ "${orientation}" = 1 ]; then sign="(0-1)"; fi
+  for streams in "4e5 6e5 0" "4e5 3e6 2" "1.1e6 2.3e6 2" "3e6 3.2e6 1"; do
+    set -- ${streams}
+    expected_phase=$3
+    checkhembranching 0 "$1" "$2" 0 "${branching_mesh}" "${sign}" "${sign}"
+  done
+  expected_phase=2
+  for source in 1e6 "(0-1e6)"; do
+    checkhembranching 0 4e5 3e6 "${source}" "${branching_mesh}" "${sign}" "${sign}"
+  done
+  for stream in "4e5 0" "1.5e6 2" "3e6 1"; do
+    set -- ${stream}
+    expected_phase=$2
+    for source in 0 1e6 "(0-1e6)"; do
+      checkhembranching 1 "$1" 3e6 "${source}" "${branching_mesh}" "${sign}" "${sign}" unused=0 \
+        "mdot=(0-flow1)" "mdot=(0-flow2)" "h=h1 p=1e6"
+    done
+  done
+done
+for declaration in "BC connection h=1.5e6" "MATERIAL connection K=1"; do
+  if diagnostic=$(${feenox} "${dir}/thermal-hydraulics-hem-branching.fee" 0 4e5 3e6 0 \
+      "${branching_mesh}" "${sign}" "${sign}" "${declaration}" 2>&1); then
+    echo "expected rejection of HEM non-ideal connection: ${declaration}"
+    exit 1
+  fi
+  printf '%s\n' "${diagnostic}" | grep -q "without junction or stagnation" || { echo "${diagnostic}"; exit 1; }
+done
+rm -f "${branching_mesh}"
 trap - EXIT HUP INT TERM
 
 checkhemrefinement() {

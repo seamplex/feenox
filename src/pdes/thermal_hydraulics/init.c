@@ -342,10 +342,6 @@ int feenox_problem_init_runtime_thermal_hydraulics(void) {
       feenox_push_error_message("node %ld does not belong to any pipe", mesh->node[j].tag);
       return FEENOX_ERROR;
     }
-    if (thermal_hydraulics.hem && node->n_pipes > 2) {
-      feenox_push_error_message("HEM does not support branching nodes yet (node %ld)", mesh->node[j].tag);
-      return FEENOX_ERROR;
-    }
     feenox_check_alloc(node->pipe = calloc(node->n_pipes, sizeof(size_t)));
     feenox_check_alloc(node->sign = calloc(node->n_pipes, sizeof(int)));
     node->n_pipes = 0;

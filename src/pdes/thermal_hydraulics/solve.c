@@ -65,6 +65,7 @@ static int thermal_hydraulics_update_junctions(void);
 static double thermal_hydraulics_port_pressure(th_pipe_t *pipe, int side, const PetscScalar *x);
 static double thermal_hydraulics_junction_kinetic_energy(size_t j, const PetscScalar *x, double rho);
 static int thermal_hydraulics_initial_guess(PetscScalar *x);
+static int thermal_hydraulics_branch_flow_guess(PetscScalar *x);
 static int thermal_hydraulics_fill_jacobian_pattern(Mat J);
 static int thermal_hydraulics_conserved_from_state(PetscScalar *x);
 static int thermal_hydraulics_property_defined(distribution_t *property, int group);
@@ -1483,6 +1484,74 @@ static int thermal_hydraulics_update_properties(void) {
   return FEENOX_OK;
 }
 
+static int thermal_hydraulics_branch_flow_guess(PetscScalar *x) {
+  int branching = 0;
+  for (size_t j = 0; j < thermal_hydraulics.n_nodes; j++) {
+    branching |= thermal_hydraulics.nodes[j].n_pipes > 2;
+  }
+  if (!branching) return FEENOX_OK;
+
+  struct flow_seed {
+    size_t parent;
+    size_t pipe;
+    double inflow;
+  } *seed = NULL;
+  size_t *queue = NULL;
+  feenox_check_alloc(seed = calloc(thermal_hydraulics.n_nodes, sizeof(*seed)));
+  feenox_check_alloc(queue = calloc(thermal_hydraulics.n_nodes, sizeof(*queue)));
+  int error = FEENOX_OK;
+  for (size_t j = 0; j < thermal_hydraulics.n_nodes; j++) {
+    seed[j].parent = SIZE_MAX;
+    th_node_t *node = &thermal_hydraulics.nodes[j];
+    if (node->has_mdot) {
+      seed[j].inflow = node->mdot_bc;
+    } else if (node->has_v) {
+      double rho = node->rho_bc;
+      if (!node->has_rho) {
+        th_hem_state_t state;
+        double h = node->has_h ? node->h_bc : x[TH_STATE(j)];
+        if (node->has_T) h = thermal_hydraulics.fluid.state_pT(x[TH_P(j)], node->T_bc).h;
+        error = thermal_hydraulics.fluid.state_ph(x[TH_P(j)], h, &state);
+        if (error != FEENOX_OK) goto cleanup;
+        rho = state.state.rho;
+      }
+      seed[j].inflow = rho*node->v_bc*node->A;
+    }
+  }
+  for (size_t k = 0; k < thermal_hydraulics.n_pipes; k++) x[TH_MDOT(k)] = 0;
+  for (size_t root = 0; root < thermal_hydraulics.n_nodes; root++) {
+    if (!thermal_hydraulics.nodes[root].has_p || seed[root].parent != SIZE_MAX) continue;
+    size_t count = 1;
+    queue[0] = root;
+    seed[root].parent = root;
+    for (size_t head = 0; head < count; head++) {
+      size_t j = queue[head];
+      th_node_t *node = &thermal_hydraulics.nodes[j];
+      for (size_t i = 0; i < node->n_pipes; i++) {
+        size_t k = node->pipe[i];
+        th_pipe_t *pipe = &thermal_hydraulics.pipes[k];
+        size_t other = pipe->a == j ? pipe->b : pipe->a;
+        if (seed[other].parent != SIZE_MAX) continue;
+        seed[other].parent = j;
+        seed[other].pipe = k;
+        queue[count++] = other;
+      }
+    }
+    // Accumulate prescribed boundary inflows toward a pressure endpoint,
+    // which supplies the balance. Non-tree edges start at zero.
+    for (size_t head = count; head > 1; head--) {
+      size_t j = queue[head-1];
+      size_t k = seed[j].pipe;
+      x[TH_MDOT(k)] = (thermal_hydraulics.pipes[k].a == j ? 1 : -1)*seed[j].inflow;
+      seed[seed[j].parent].inflow += seed[j].inflow;
+    }
+  }
+cleanup:
+  free(queue);
+  free(seed);
+  return error;
+}
+
 static int thermal_hydraulics_initial_guess(PetscScalar *x) {
   
   // average pressure and temperature from the BCs
@@ -1621,6 +1690,9 @@ static int thermal_hydraulics_initial_guess(PetscScalar *x) {
   }
   for (size_t k = 0; k < thermal_hydraulics.n_pipes; k++) {
     x[TH_MDOT(k)] = mdot_sign*mdot_guess;
+  }
+  if (thermal_hydraulics.hem) {
+    feenox_call(thermal_hydraulics_branch_flow_guess(x));
   }
   if (mdot_guess == 0) {
     // At rest the quadratic pressure-loss and stagnation terms have zero

@@ -95,7 +95,8 @@ outputs and solver behavior are unchanged.
 
 The current solver intentionally supports only:
 
- * steady plain pipes, without branching or configured point components;
+ * steady pipes with ideal branching, mixing and splitting connections,
+   without configured point components;
  * a finite positive prescribed Darcy factor `f` on every element, avoiding
    an implicit choice of mixture viscosity or two-phase friction correlation;
  * endpoint pressure and flow boundaries (`p`, `mdot` or `v`), with existing
@@ -111,6 +112,21 @@ material junction models), stagnation conditions, wall temperature `T_wall`
 and heat-transfer coefficient `h_wall` are rejected explicitly. There is no
 implicit boiling/condensation heat-transfer correlation or quality boundary
 keyword. This is discrete pipe verification, not two-phase network validation.
+
+Ideal connections are ordinary shared mesh nodes, with a single pressure,
+enthalpy and equilibrium state. The existing nodal balances sum all incident
+mass flows and upwind incoming enthalpy fluxes. There is no separate tee loss,
+slip or phase-separation model: outgoing streams carry the same mixed nodal
+enthalpy. Half of every incident segment's heat and volume belongs to the
+connection. Boundary conditions remain restricted to pipe endpoints; do not
+put `h`, pressure or flow conditions on the connection itself.
+
+HEM branching initial flows are seeded by accumulating prescribed endpoint
+inflows along a spanning tree rooted at a pressure endpoint, respecting each
+element's orientation. The pressure endpoint supplies the remaining mass
+balance; non-tree edges start at zero. This is a Newton initial guess, not a
+restriction on the solved mass flows. The default single-phase guess and
+balances are unchanged.
 
 Boundary `h` is specific **static** enthalpy at the local pressure, not a nodal
 Dirichlet constraint or a stagnation quantity. Only entering flow carries the
@@ -211,6 +227,25 @@ difference. Mass and the existing static-enthalpy/source energy balance are
 checked as in the horizontal cases; no new potential/kinetic-energy or
 heat-transfer model is introduced. The combined normalized error must remain
 below `1e-7`. Vertical meshes are temporary and cleaned up by the runner.
+
+[`thermal-hydraulics-hem-branching.fee`](../tests/thermal-hydraulics-hem-branching.fee)
+checks ideal two-inlet mixing and one-inlet splitting on a tee. Thirty cases
+cover liquid, mixture and vapor streams, liquid/vapor mixing into a mixture,
+positive/negative heat sources and independently reversed branch/main element
+orientations. Each case checks all stream mass flows, the tee's heat-weighted
+mixed enthalpy, the full network energy balance and each segment's friction
+and acceleration pressure drop. The combined normalized error must stay below
+`1e-7`. Mixture quality and void fraction are also compared with the 1 MPa
+saturation pair within `1e-4`, allowing for the tee's small pressure offset;
+pure-phase cases require zero/one fractions.
+
+`mdot` output at a connection remains the signed average of incident pipe
+flows, **not** its net inflow or an outgoing stream flow. The tests account
+for that convention and check individual streams away from the tee.
+Additional rejection tests retain the endpoint-only boundary and
+configured-junction restrictions. Oriented meshes are temporary and cleaned
+up by the runner. Looped networks and pressure-driven flow distributions have
+not yet received equivalent HEM verification.
 
 ### Thermodynamic property verification
 

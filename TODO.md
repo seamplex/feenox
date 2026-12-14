@@ -65,7 +65,8 @@
        plain pipes with explicit positive f, subcooled T/rho or general h
        entering conditions, prescribed q and q_wall; forward/reverse
        subcooled equivalence and heated boiling/condensing conservation tests
-       in place; branching, components and transients remain
+       in place; ideal steady branching/mixing/splitting supported;
+       configured components and transients remain
    - `FLUID` to choose light or heavy water or another fluid
    - `TWO_PHASE_MODEL` to choose the formulation
    - implement a homogeneous-equilibrium or homogeneous-mixture model first
@@ -83,7 +84,11 @@
        self-convergence, continuum enthalpy error and discrete conservation
      - upward/downward boiling/condensing and adiabatic liquid/vapor pipes
        verify each momentum segment and total pressure balance with gravity,
-       friction and acceleration; branching and transient HEM remain
+       friction and acceleration
+     - ideal tee mixing/splitting verified for liquid, mixture and vapor
+       streams, positive/negative heat sources and reversed elements;
+       stream mass, connection enthalpy, full energy and segment momentum
+       balances checked; looped/pressure-driven networks and transients remain
    - add benchmark validation as the implementation matures
    - add slip, drift-flux and other advanced closures afterward
  * thermal-hydraulics dump and restart
