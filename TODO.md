@@ -91,8 +91,12 @@
        balances checked
      - two-static-pressure HEM pipes verified for solved liquid/mixture/vapor
        mass flow, heating/cooling, reversed flow/elements, Darcy/acceleration
-       balance and independent low-dp/scaling limits; pressure-driven branch
-       distributions, looped networks and transients remain
+       balance and independent low-dp/scaling limits
+     - pressure-driven split/rejoin networks verified for symmetric/unequal
+       resistance, unequal heating/cooling, all three phase regimes and
+       reversed flow/elements; solved distributions, equal path pressure
+       drops, connection mixing and full conservation checked;
+       configured components, transient circulation and validation remain
    - add benchmark validation as the implementation matures
    - add slip, drift-flux and other advanced closures afterward
  * thermal-hydraulics dump and restart

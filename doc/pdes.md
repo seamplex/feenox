@@ -121,12 +121,18 @@ enthalpy. Half of every incident segment's heat and volume belongs to the
 connection. Boundary conditions remain restricted to pipe endpoints; do not
 put `h`, pressure or flow conditions on the connection itself.
 
-HEM branching initial flows are seeded by accumulating prescribed endpoint
-inflows along a spanning tree rooted at a pressure endpoint, respecting each
-element's orientation. The pressure endpoint supplies the remaining mass
-balance; non-tree edges start at zero. This is a Newton initial guess, not a
-restriction on the solved mass flows. The default single-phase guess and
-balances are unchanged.
+For HEM branching with two or more static-pressure endpoints at different
+pressures, a linear resistive pressure-network solve seeds all driven paths,
+including split/rejoin loops. Conductance is `1/sqrt(R*dp_span)`, with Darcy
+resistance `R` evaluated at the guessed densities and `dp_span` the prescribed
+pressure range. Prescribed flow endpoints supply the linear mass-balance
+right-hand side. With only one pressure endpoint, the existing spanning-tree
+seed accumulates prescribed endpoint inflows toward it; non-tree edges start
+at zero. Both seeds respect element orientations and only initialize Newton:
+the full nonlinear momentum and energy balances determine the solved flows.
+The linear pressure profile also initializes nodal pressure unless an explicit
+`p_guess` is provided.
+The default single-phase guess and balances are unchanged.
 
 Boundary `h` is specific **static** enthalpy at the local pressure, not a nodal
 Dirichlet constraint or a stagnation quantity. Only entering flow carries the
@@ -244,8 +250,35 @@ flows, **not** its net inflow or an outgoing stream flow. The tests account
 for that convention and check individual streams away from the tee.
 Additional rejection tests retain the endpoint-only boundary and
 configured-junction restrictions. Oriented meshes are temporary and cleaned
-up by the runner. Looped networks and pressure-driven branch-flow distributions
-have not yet received equivalent HEM verification.
+up by the runner.
+
+[`thermal-hydraulics-hem-parallel.fee`](../tests/thermal-hydraulics-hem-parallel.fee)
+verifies a pressure-driven pipe that splits into two parallel paths and
+rejoins, with no prescribed mass flow. Forty-two cases cover liquid, mixture and
+vapor, symmetric branches, a fourfold branch-resistance difference, unequal
+positive/negative heating, reversed physical flow and reversed selected
+elements, including an explicit pressure-guess override. The combined normalized error must stay below `1e-7` for stream
+mass conservation, every segment's Darcy/acceleration momentum balance,
+equal summed path pressure drops, full-network energy conservation and both
+connection energy balances. Split and rejoin heating includes all incident
+half-cells.
+
+For adiabatic paths, the branch-flow ratio must agree with the square root
+of the inverse resistance ratio within `1e-4` relative error. An independent
+constant-density series/parallel Darcy calculation, using the 1 MPa
+saturation pair, checks total mixture flow within `1e-4`. Unequally heated
+paths must deliver distinct entering enthalpies at the rejoin; for equal
+friction, the hotter branch must carry less flow. Full nodal pressure,
+enthalpy, density and quality, and the solved branch flows, must be
+orientation-independent within `1e-8*(1+abs(reference))`.
+
+These are steady ideal-network verification cases, not experimental
+validation or proof of a unique solution for arbitrary boiling networks.
+The tests use tight residual and step tolerances (`snes_atol=snes_rtol=1e-12`,
+`snes_stol=1e-14`) so a small global Newton step cannot mask the small
+20 Pa driving-pressure momentum error. Transient circulation, configured
+junction losses, phase separation and critical-flow modeling remain outside
+this increment.
 
 [`thermal-hydraulics-hem-pressure.fee`](../tests/thermal-hydraulics-hem-pressure.fee)
 prescribes static pressures at both pipe endpoints and entering enthalpy,

@@ -1,0 +1,60 @@
+DEFAULT_ARGUMENT_VALUE 1 thermal-hydraulics-hem-parallel.msh
+DEFAULT_ARGUMENT_VALUE 2 1
+DEFAULT_ARGUMENT_VALUE 3 1
+DEFAULT_ARGUMENT_VALUE 4 1.5e6
+DEFAULT_ARGUMENT_VALUE 5 1
+DEFAULT_ARGUMENT_VALUE 6 0
+DEFAULT_ARGUMENT_VALUE 7 0
+DEFAULT_ARGUMENT_VALUE 8 inlet
+DEFAULT_ARGUMENT_VALUE 9 outlet
+DEFAULT_ARGUMENT_VALUE 10 "unused=0"
+PROBLEM thermal_hydraulics TWO_PHASE_MODEL HEM DIM 2 MESH $1
+g_y = 0
+area = 0.01
+h_in = $4
+lower_factor = $5
+q_upper = $6
+q_lower = $7
+snes_atol = 1e-12
+snes_rtol = 1e-12
+snes_stol = 1e-14
+MATERIAL lead A=area D_h=0.1 f=0.02
+MATERIAL upper A=area D_h=0.1 f=0.02 q=q_upper
+MATERIAL lower A=area D_h=0.1 f=0.02*lower_factor q=q_lower
+BC $8 p=1000020 h=h_in
+BC $9 p=1e6
+$10
+SOLVE_PROBLEM
+
+height(s) = min(s,2-s)
+pu(s) = p(1+s,height(s))
+pl(s) = p(1+s,-height(s))
+hu(s) = h(1+s,height(s))
+hl(s) = h(1+s,-height(s))
+ru(s) = rho(1+s,height(s))
+rl(s) = rho(1+s,-height(s))
+flow = $2*$3*mdot(0,0)
+upper_flow = $2*$3*mdot(2,1)
+lower_flow = $3*mdot(2,-1)
+mass_error = abs((upper_flow+lower_flow)/flow-1)+abs($2*$3*mdot(4,0)/flow-1)
+mass_error = mass_error+sum(abs(mdot(1+0.25*i,height(0.25*i))/($2*$3*upper_flow)-1)+abs(mdot(1+0.25*i,-height(0.25*i))/($3*lower_flow)-1),i,1,7)
+du(i) = 0.02*sqrt(2)*0.25/0.1*$3*upper_flow^2/((ru(0.25*(i-1))+ru(0.25*i))*area^2)+upper_flow^2/area^2*(1/ru(0.25*i)-1/ru(0.25*(i-1)))
+dl(i) = 0.02*lower_factor*sqrt(2)*0.25/0.1*$3*lower_flow^2/((rl(0.25*(i-1))+rl(0.25*i))*area^2)+lower_flow^2/area^2*(1/rl(0.25*i)-1/rl(0.25*(i-1)))
+momentum_error = sum(abs(pu(0.25*(i-1))-pu(0.25*i)-du(i))+abs(pl(0.25*(i-1))-pl(0.25*i)-dl(i)),i,1,8)/20
+path_error = abs(sum(du(i),i,1,8)-sum(dl(i),i,1,8))/20
+lead_drop(s) = 0.02*0.25/0.1*$3*flow^2/((rho(s,0)+rho(s+0.25,0))*area^2)+flow^2/area^2*(1/rho(s+0.25,0)-1/rho(s,0))
+momentum_error = momentum_error+sum(abs(p(0.25*(i-1),0)-p(0.25*i,0)-lead_drop(0.25*(i-1)))+abs(p(3+0.25*(i-1),0)-p(3+0.25*i,0)-lead_drop(3+0.25*(i-1))),i,1,4)/20
+inlet_position = if($3>0,0,4)
+outlet_position = 4-inlet_position
+power = (q_upper+q_lower)*area*2*sqrt(2)
+energy_error = abs(flow*(h(outlet_position,0)-h_in)-power)/(1+flow*abs(h_in)+abs(power))
+# Each connection receives a half-cell of heating from both branches.
+split_position = if($3>0,1,3)
+join_position = 4-split_position
+half_heat = (q_upper+q_lower)*area*sqrt(2)*0.125
+split_error = abs(flow*(h(split_position,0)-h_in)-half_heat)/(flow*3e6)
+upstream_s = if($3>0,1.75,0.25)
+mix_error = abs(flow*h(join_position,0)-upper_flow*hu(upstream_s)-lower_flow*hl(upstream_s)-half_heat)/(flow*3e6)
+PRINT mass_error+momentum_error+path_error+energy_error+split_error+mix_error+if(flow>0&upper_flow>0&lower_flow>0,0,1)
+PRINT %.12g flow upper_flow lower_flow h(join_position,0) hu(upstream_s) hl(upstream_s)
+PRINT_FUNCTION p h rho quality FORMAT %.12g

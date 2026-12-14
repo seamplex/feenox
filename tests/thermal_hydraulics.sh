@@ -281,6 +281,76 @@ done
 rm -f "${branching_mesh}"
 trap - EXIT HUP INT TERM
 
+checkhemparallel() {
+  echo "Checking pressure-driven HEM split/rejoin: $*"
+  reference=$(${feenox} "${dir}/thermal-hydraulics-hem-parallel.fee" "${parallel_mesh}" 1 "$@") || exit $?
+  oriented=$(${feenox} "${dir}/thermal-hydraulics-hem-parallel.fee" "${parallel_reversed_mesh}" "(0-1)" "$@") || exit $?
+  printf '%s\nEND_REFERENCE\n%s\n' "${reference}" "${oriented}" | awk \
+    -v h_in="$2" -v factor="$3" -v q_upper="$4" -v q_lower="$5" '
+    function abs(x) {return x<0 ? -x : x}
+    function numeric(x) {return x ~ /^[+-]?([0-9]+[.]?[0-9]*|[.][0-9]+)([eE][+-]?[0-9]+)?$/}
+    /^END_REFERENCE$/ {phase=1; next}
+    {
+      if (!phase) n++; else m++
+      row=phase ? m : n
+      for (i=1;i<=NF;i++) {
+        if (!numeric($i)) bad=1
+        if (!phase) ref[row,i]=$i
+        else if (row>1 && abs($i-ref[row,i])>1e-8*(1+abs(ref[row,i]))) bad=1
+      }
+      if (row==1) {
+        if (NF!=1 || $1<0 || $1>1e-7) bad=1
+      } else if (row==2) {
+        if (NF!=6 || !($1>0 && $2>0 && $3>0)) bad=1
+        if (q_upper==0 && q_lower==0) {
+          if (abs($2/$3/sqrt(factor)-1)>1e-4 || abs($4/h_in-1)>1e-8) bad=1
+          # Independent constant-density network at 1 MPa for a mixture.
+          if (h_in==1.5e6) {
+            x=(h_in-762682.84433541063)/(2777119.5376846618-762682.84433541063)
+            rho=1/((1-x)/887.12745167477908+x/5.1453858531826837)
+            lead=0.02*2/0.1/(2*rho*0.01^2)
+            upper=0.02*2*sqrt(2)/0.1/(2*rho*0.01^2)
+            lower=upper*factor
+            parallel=1/(1/sqrt(upper)+1/sqrt(lower))^2
+            expected=sqrt(20/(lead+parallel))
+            if (abs($1/expected-1)>1e-4) bad=1
+          }
+        } else {
+          if (abs($5-$6)<100) bad=1
+          if (factor==1 && q_upper>q_lower && !($2<$3)) bad=1
+          if (factor==1 && q_lower>q_upper && !($3<$2)) bad=1
+        }
+      } else {
+        if (NF!=6 || !($5>0) || $6<0 || $6>1) bad=1
+        if (h_in==4e5 && $6!=0 || h_in==3e6 && $6!=1 ||
+            h_in==1.5e6 && !($6>0 && $6<1)) bad=1
+      }
+    }
+    END {exit (bad || n!=26 || m!=26)}
+  ' || { echo "HEM split/rejoin conservation, distribution or orientation error"; printf '%s\n%s\n' "${reference}" "${oriented}"; exit 1; }
+}
+parallel_mesh=$(mktemp "${TMPDIR:-/tmp}/feenox-hem-parallel-XXXXXX.msh") || exit $?
+parallel_reversed_mesh=$(mktemp "${TMPDIR:-/tmp}/feenox-hem-parallel-reversed-XXXXXX.msh") || { rm -f "${parallel_mesh}"; exit 1; }
+trap 'rm -f "${parallel_mesh}" "${parallel_reversed_mesh}"' EXIT
+trap 'exit 1' HUP INT TERM
+gmsh -v 0 -1 "${dir}/thermal-hydraulics-hem-parallel.geo" -o "${parallel_mesh}" || exit $?
+gmsh -v 0 -1 -setnumber Orientation 1 "${dir}/thermal-hydraulics-hem-parallel.geo" -o "${parallel_reversed_mesh}" || exit $?
+for ends in "1 inlet outlet" "(0-1) outlet inlet"; do
+  for enthalpy in 4e5 1.5e6 3e6; do
+    for factor in 1 4; do
+      set -- ${ends}
+      checkhemparallel "$1" "${enthalpy}" "${factor}" 0 0 "$2" "$3"
+    done
+  done
+  for heating in "1 1e5 0" "1 0 1e5" "4 (0-1e5) 0" "4 1e5 (0-1e5)"; do
+    set -- ${ends} ${heating}
+    checkhemparallel "$1" 1.5e6 "$4" "$5" "$6" "$2" "$3"
+  done
+done
+checkhemparallel 1 1.5e6 1 0 0 inlet outlet "p_guess(x,y)=1e6"
+rm -f "${parallel_mesh}" "${parallel_reversed_mesh}"
+trap - EXIT HUP INT TERM
+
 checkhemrefinement() {
   echo "Checking HEM mesh refinement: $*"
   levels=$(

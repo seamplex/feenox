@@ -1500,9 +1500,16 @@ static int thermal_hydraulics_branch_flow_guess(PetscScalar *x) {
   feenox_check_alloc(seed = calloc(thermal_hydraulics.n_nodes, sizeof(*seed)));
   feenox_check_alloc(queue = calloc(thermal_hydraulics.n_nodes, sizeof(*queue)));
   int error = FEENOX_OK;
+  size_t n_pressure = 0;
+  double p_min = INFINITY, p_max = -INFINITY;
   for (size_t j = 0; j < thermal_hydraulics.n_nodes; j++) {
     seed[j].parent = SIZE_MAX;
     th_node_t *node = &thermal_hydraulics.nodes[j];
+    if (node->has_p) {
+      n_pressure++;
+      p_min = GSL_MIN(p_min, node->p_bc);
+      p_max = GSL_MAX(p_max, node->p_bc);
+    }
     if (node->has_mdot) {
       seed[j].inflow = node->mdot_bc;
     } else if (node->has_v) {
@@ -1517,6 +1524,84 @@ static int thermal_hydraulics_branch_flow_guess(PetscScalar *x) {
       }
       seed[j].inflow = rho*node->v_bc*node->A;
     }
+  }
+  if (n_pressure > 1 && p_max > p_min) {
+    Mat matrix = NULL;
+    Vec rhs = NULL, pressure = NULL;
+    KSP ksp = NULL;
+    PC pc = NULL;
+    double *conductance = NULL;
+    feenox_check_alloc(conductance = calloc(thermal_hydraulics.n_pipes, sizeof(*conductance)));
+    for (size_t k = 0; k < thermal_hydraulics.n_pipes; k++) {
+      th_pipe_t *pipe = &thermal_hydraulics.pipes[k];
+      th_hem_state_t a, b;
+      error = thermal_hydraulics_state(x, pipe->a, &a);
+      if (error == FEENOX_OK) error = thermal_hydraulics_state(x, pipe->b, &b);
+      if (error != FEENOX_OK) {
+        free(conductance);
+        goto cleanup;
+      }
+      double rho = 0.5*(a.state.rho+b.state.rho);
+      double resistance = pipe->f*pipe->L/pipe->D_h/(2*rho*pipe->A*pipe->A);
+      conductance[k] = 1/sqrt(resistance*(p_max-p_min));
+    }
+    // A linear resistive network supplies a mass-balanced nonzero seed on
+    // every driven path, including the non-tree edges of split/rejoin loops.
+    PetscInt N = thermal_hydraulics.n_nodes;
+    petsc_call(MatCreateSeqAIJ(PETSC_COMM_SELF, N, N, 0, NULL, &matrix));
+    petsc_call(MatSetOption(matrix, MAT_NEW_NONZERO_ALLOCATION_ERR, PETSC_FALSE));
+    petsc_call(VecCreateSeq(PETSC_COMM_SELF, N, &rhs));
+    petsc_call(VecDuplicate(rhs, &pressure));
+    for (size_t j = 0; j < thermal_hydraulics.n_nodes; j++) {
+      th_node_t *node = &thermal_hydraulics.nodes[j];
+      double diagonal = 0;
+      if (node->has_p) {
+        diagonal = 1;
+      } else {
+        for (size_t i = 0; i < node->n_pipes; i++) {
+          size_t k = node->pipe[i];
+          th_pipe_t *pipe = &thermal_hydraulics.pipes[k];
+          size_t other = pipe->a == j ? pipe->b : pipe->a;
+          diagonal += conductance[k];
+          petsc_call(MatSetValue(matrix, j, other, -conductance[k], INSERT_VALUES));
+        }
+      }
+      petsc_call(MatSetValue(matrix, j, j, diagonal, INSERT_VALUES));
+      petsc_call(VecSetValue(rhs, j, node->has_p ? node->p_bc-p_min : seed[j].inflow, INSERT_VALUES));
+    }
+    petsc_call(MatAssemblyBegin(matrix, MAT_FINAL_ASSEMBLY));
+    petsc_call(MatAssemblyEnd(matrix, MAT_FINAL_ASSEMBLY));
+    petsc_call(VecAssemblyBegin(rhs));
+    petsc_call(VecAssemblyEnd(rhs));
+    petsc_call(KSPCreate(PETSC_COMM_SELF, &ksp));
+    petsc_call(KSPSetOperators(ksp, matrix, matrix));
+    petsc_call(KSPSetType(ksp, KSPPREONLY));
+    petsc_call(KSPGetPC(ksp, &pc));
+    petsc_call(PCSetType(pc, PCLU));
+    petsc_call(KSPSolve(ksp, rhs, pressure));
+    KSPConvergedReason reason;
+    petsc_call(KSPGetConvergedReason(ksp, &reason));
+    if (reason < 0) {
+      feenox_push_error_message("HEM pressure-network initial guess failed with KSP reason %d", (int)reason);
+      error = FEENOX_ERROR;
+    } else {
+      const PetscScalar *p = NULL;
+      petsc_call(VecGetArrayRead(pressure, &p));
+      if (feenox_get_function_ptr("p_guess") == NULL) {
+        for (size_t j = 0; j < thermal_hydraulics.n_nodes; j++) x[TH_P(j)] = p_min+p[j];
+      }
+      for (size_t k = 0; k < thermal_hydraulics.n_pipes; k++) {
+        th_pipe_t *pipe = &thermal_hydraulics.pipes[k];
+        x[TH_MDOT(k)] = conductance[k]*(p[pipe->a]-p[pipe->b]);
+      }
+      petsc_call(VecRestoreArrayRead(pressure, &p));
+    }
+    petsc_call(KSPDestroy(&ksp));
+    petsc_call(VecDestroy(&pressure));
+    petsc_call(VecDestroy(&rhs));
+    petsc_call(MatDestroy(&matrix));
+    free(conductance);
+    goto cleanup;
   }
   for (size_t k = 0; k < thermal_hydraulics.n_pipes; k++) x[TH_MDOT(k)] = 0;
   for (size_t root = 0; root < thermal_hydraulics.n_nodes; root++) {
