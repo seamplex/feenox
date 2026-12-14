@@ -1703,32 +1703,55 @@ static int thermal_hydraulics_initial_guess(PetscScalar *x) {
     feenox_check_alloc(distance = calloc(thermal_hydraulics.n_nodes, sizeof(size_t)));
     for (size_t root = 0; root < thermal_hydraulics.n_nodes; root++) {
       th_node_t *inlet = &thermal_hydraulics.nodes[root];
-      if (!inlet->has_p0 || distance[root] != 0) continue;
+      int static_hem = thermal_hydraulics.hem && inlet->has_p;
+      if ((!inlet->has_p0 && !static_hem) || distance[root] != 0) continue;
       size_t count = 1;
       queue[0] = root;
       distance[root] = 1;
       double outlet_pressure = 0;
       size_t n_outlets = 0;
+      double resistance = 0;
+      int plain_pipe = 1;
       for (size_t head = 0; head < count; head++) {
         size_t j = queue[head];
         th_node_t *node = &thermal_hydraulics.nodes[j];
-        if (node->has_p) {
+        if (node->has_p && (!static_hem || j != root)) {
           outlet_pressure += node->p_bc;
           n_outlets++;
         }
+        if (node->n_pipes > 2) plain_pipe = 0;
         for (size_t i = 0; i < node->n_pipes; i++) {
           th_pipe_t *pipe = &thermal_hydraulics.pipes[node->pipe[i]];
           size_t other = pipe->a == j ? pipe->b : pipe->a;
           if (distance[other] == 0) {
             distance[other] = distance[j]+1;
             queue[count++] = other;
+            if (static_hem) {
+              th_pipe_t *pipe = &thermal_hydraulics.pipes[node->pipe[i]];
+              th_hem_state_t state_a, state_b;
+              int error = thermal_hydraulics_state(x, pipe->a, &state_a);
+              if (error == FEENOX_OK) error = thermal_hydraulics_state(x, pipe->b, &state_b);
+              if (error != FEENOX_OK) {
+                feenox_free(queue);
+                feenox_free(distance);
+                return error;
+              }
+              double rho = 0.5*(state_a.state.rho+state_b.state.rho);
+              resistance += pipe->f*pipe->L/pipe->D_h/(2*rho*pipe->A*pipe->A);
+            }
           }
         }
       }
       if (n_outlets == 0) continue;
-      double dp = inlet->p0_bc-outlet_pressure/n_outlets;
-      double rho0 = thermal_hydraulics.fluid.state_pT(inlet->p0_bc, inlet->T0_bc).rho;
-      double seed = inlet->A*sqrt(2*rho0*fabs(dp));
+      if (static_hem && (!plain_pipe || n_outlets != 1)) continue;
+      double dp = (static_hem ? inlet->p_bc : inlet->p0_bc)-outlet_pressure/n_outlets;
+      double seed = 0;
+      if (static_hem) {
+        seed = sqrt(fabs(dp)/resistance);
+      } else {
+        double rho0 = thermal_hydraulics.fluid.state_pT(inlet->p0_bc, inlet->T0_bc).rho;
+        seed = inlet->A*sqrt(2*rho0*fabs(dp));
+      }
       if (dp < 0) seed = -seed;
       for (size_t head = 0; head < count; head++) {
         th_node_t *node = &thermal_hydraulics.nodes[queue[head]];

@@ -1,0 +1,42 @@
+# Both pressures are prescribed; mass flow is an unknown.
+DEFAULT_ARGUMENT_VALUE 1 inlet
+DEFAULT_ARGUMENT_VALUE 2 outlet
+DEFAULT_ARGUMENT_VALUE 3 1
+DEFAULT_ARGUMENT_VALUE 4 1.5e6
+DEFAULT_ARGUMENT_VALUE 5 0
+DEFAULT_ARGUMENT_VALUE 6 20
+DEFAULT_ARGUMENT_VALUE 7 0.02
+DEFAULT_ARGUMENT_VALUE 8 thermal-hydraulics-hem-heated.msh
+DEFAULT_ARGUMENT_VALUE 9 1
+PROBLEM thermal_hydraulics TWO_PHASE_MODEL HEM MESH $8
+g_z = 0
+area = 0.01
+diameter = 0.1
+darcy = $7
+power = $5
+h_in = $4
+pressure_drop = $6
+snes_atol = 1e-12
+snes_rtol = 1e-12
+MATERIAL pipe A=area D_h=diameter f=darcy q=power
+BC $1 p=1e6+pressure_drop h=h_in
+BC $2 p=1e6
+SOLVE_PROBLEM
+
+inlet_position = if($3>0,0,2)
+outlet_position = 2-inlet_position
+flow = $3*$9*mdot(inlet_position,0,0)
+mean_density(i) = (rho(0.1*(i-1),0,0)+rho(0.1*i,0,0))/2
+# Factor the full discrete pressure balance as dp = coefficient*flow^2.
+friction = sum(darcy*0.1/diameter/(2*mean_density(i)*area^2),i,1,20)
+acceleration = (1/rho(outlet_position,0,0)-1/rho(inlet_position,0,0))/area^2
+expected_flow = sqrt(pressure_drop/(friction+acceleration))
+flow_error = abs(flow/expected_flow-1)
+mass_error = sum(abs(mdot(0.1*i,0,0)/($3*$9*flow)-1),i,0,20)
+distance(s) = if($3>0,s,2-s)
+expected_h(s) = h_in+power*area*min(2,distance(s)+0.05)/flow
+enthalpy_error = sum(abs(h(0.1*i,0,0)-expected_h(0.1*i))/3e6,i,0,20)
+energy_error = abs(flow*(h(outlet_position,0,0)-h_in)-power*area*2)/(1+abs(power*area*2))
+boundary_error = abs(p(inlet_position,0,0)-(1e6+pressure_drop))/pressure_drop+abs(p(outlet_position,0,0)-1e6)/pressure_drop
+PRINT flow_error+mass_error+enthalpy_error+energy_error+boundary_error+if(flow>0,0,1)
+PRINT %.12g flow quality(inlet_position,0,0) quality(outlet_position,0,0)

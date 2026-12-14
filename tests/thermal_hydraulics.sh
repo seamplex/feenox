@@ -68,6 +68,61 @@ checkhem inlet outlet "T=500 mdot=0.3" 3e6
 checkhem inlet outlet "T=400 mdot=0.3" 1e6 "f=0.02" "T_guess(x,y,z)=300"
 checkhem inlet outlet "T=400 mdot=0.3" 1e6 "f=0.02" "p_guess(x,y,z)=2e6"
 
+checkhempressure() {
+  echo "Checking pressure-driven HEM pipe: $*"
+  result=$(${feenox} "${dir}/thermal-hydraulics-hem-pressure.fee" "$@") || exit $?
+  printf '%s\n' "${result}" | awk -v phase="${expected_phase}" '
+    function numeric(x) {return x ~ /^[+-]?([0-9]+[.]?[0-9]*|[.][0-9]+)([eE][+-]?[0-9]+)?$/}
+    {for (i=1;i<=NF;i++) if (!numeric($i)) bad=1}
+    NR==1 {if (NF!=1 || $1<0 || $1>1e-7) bad=1; next}
+    NR==2 {
+      if (NF!=3 || !($1>0)) bad=1
+      for (i=2;i<=3;i++) {
+        if (phase==0 || phase==1) {if ($i!=phase) bad=1}
+        else if (!($i>0 && $i<1)) bad=1
+      }
+    }
+    END {exit (bad || NR!=2)}
+  ' || { echo "HEM pressure-driven flow/phase error: ${result}"; exit 1; }
+  pressure_flow=$(printf '%s\n' "${result}" | awk 'NR==2 {print $1}')
+}
+pressure_mesh=$(mktemp "${TMPDIR:-/tmp}/feenox-hem-pressure-XXXXXX.msh") || exit $?
+trap 'rm -f "${pressure_mesh}"' EXIT
+trap 'exit 1' HUP INT TERM
+for orientation in 0 1; do
+  gmsh -v 0 -1 -setnumber Orientation "${orientation}" "${dir}/thermal-hydraulics-hem-heated.geo" -o "${pressure_mesh}" || exit $?
+  sign=1
+  if [ "${orientation}" = 1 ]; then sign="(0-1)"; fi
+  for ends in "inlet outlet 1" "outlet inlet (0-1)"; do
+    for state in "4e5 0 0" "1.5e6 0 2" "3e6 0 1" "4e5 1e6 0" "1.5e6 1e6 2" "1.5e6 (0-1e6) 2" "3e6 (0-1e6) 1"; do
+      set -- ${ends} ${state}
+      expected_phase=$6
+      checkhempressure "$1" "$2" "$3" "$4" "$5" 20 0.02 "${pressure_mesh}" "${sign}"
+    done
+  done
+  expected_phase=2
+  checkhempressure inlet outlet 1 1.5e6 0 20 0.02 "${pressure_mesh}" "${sign}"
+  base_flow=${pressure_flow}
+  # Independent low-dp constant-density limit from the 1 MPa saturation pair.
+  awk -v flow="${base_flow}" 'BEGIN {
+    x=(1.5e6-762682.84433541063)/(2777119.5376846618-762682.84433541063)
+    rho=1/((1-x)/887.12745167477908+x/5.1453858531826837)
+    reference=0.01*sqrt(2*rho*0.1*20/(0.02*2))
+    error=flow/reference-1
+    exit (sqrt(error^2)>1e-4)
+  }' || { echo "HEM constant-density flow limit failed: ${base_flow}"; exit 1; }
+  checkhempressure inlet outlet 1 1.5e6 0 80 0.02 "${pressure_mesh}" "${sign}"
+  awk -v base="${base_flow}" -v flow="${pressure_flow}" 'BEGIN {
+    error=flow/(2*base)-1; exit (sqrt(error^2)>1e-3)
+  }' || { echo "HEM pressure scaling failed"; exit 1; }
+  checkhempressure inlet outlet 1 1.5e6 0 20 0.08 "${pressure_mesh}" "${sign}"
+  awk -v base="${base_flow}" -v flow="${pressure_flow}" 'BEGIN {
+    error=flow/(0.5*base)-1; exit (sqrt(error^2)>1e-3)
+  }' || { echo "HEM friction scaling failed"; exit 1; }
+done
+rm -f "${pressure_mesh}"
+trap - EXIT HUP INT TERM
+
 rejecthem() {
   expected=$1
   shift

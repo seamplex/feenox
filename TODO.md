@@ -88,7 +88,11 @@
      - ideal tee mixing/splitting verified for liquid, mixture and vapor
        streams, positive/negative heat sources and reversed elements;
        stream mass, connection enthalpy, full energy and segment momentum
-       balances checked; looped/pressure-driven networks and transients remain
+       balances checked
+     - two-static-pressure HEM pipes verified for solved liquid/mixture/vapor
+       mass flow, heating/cooling, reversed flow/elements, Darcy/acceleration
+       balance and independent low-dp/scaling limits; pressure-driven branch
+       distributions, looped networks and transients remain
    - add benchmark validation as the implementation matures
    - add slip, drift-flux and other advanced closures afterward
  * thermal-hydraulics dump and restart

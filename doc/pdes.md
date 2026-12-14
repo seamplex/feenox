@@ -244,8 +244,36 @@ flows, **not** its net inflow or an outgoing stream flow. The tests account
 for that convention and check individual streams away from the tee.
 Additional rejection tests retain the endpoint-only boundary and
 configured-junction restrictions. Oriented meshes are temporary and cleaned
-up by the runner. Looped networks and pressure-driven flow distributions have
-not yet received equivalent HEM verification.
+up by the runner. Looped networks and pressure-driven branch-flow distributions
+have not yet received equivalent HEM verification.
+
+[`thermal-hydraulics-hem-pressure.fee`](../tests/thermal-hydraulics-hem-pressure.fee)
+prescribes static pressures at both pipe endpoints and entering enthalpy,
+without prescribing velocity or mass flow. Liquid, mixture and vapor cases,
+including prescribed heating/cooling, run in both flow directions and with
+reversed elements. Each case checks endpoint pressures, uniform signed mass
+flow, the full stream-to-outlet energy balance and the discrete heating profile.
+The solved mass flow must also agree with
+`sqrt(dp/(C_f+C_a))`, where `C_f` sums the Darcy coefficients using segment
+mean densities and `C_a=(1/rho_out-1/rho_in)/A^2` accounts for acceleration.
+The combined normalized error must remain below `1e-7`.
+
+For an adiabatic mixture at a small pressure difference, an independent
+constant-density Darcy estimate uses the 1 MPa saturation pair and must agree
+within `1e-4` relative error. Quadrupling the pressure difference must
+approximately double the flow; quadrupling friction must halve it, within
+`1e-3` relative error. These scaling tolerances allow for pressure-dependent
+density and acceleration. Phase fractions must remain in the intended
+liquid, mixture or vapor range. These are steady discrete-equation and
+limiting-case checks, not a choking or critical-flow model.
+
+When no flow is prescribed, a plain HEM pipe joining two static-pressure
+endpoints starts Newton iteration with a Darcy estimate based on the pressure
+difference and summed resistance at the guessed states. Element orientations
+set the seed signs. This avoids starting the quadratic momentum balance at
+zero flow; gravity, heating and acceleration are still handled by the full
+nonlinear residual, not the initial estimate. Existing stagnation-boundary
+seeding and default single-phase behavior are unchanged.
 
 ### Thermodynamic property verification
 
