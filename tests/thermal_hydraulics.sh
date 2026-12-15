@@ -43,8 +43,8 @@ checkbaseline thermal-hydraulics-state.fee 1e-8 3e6 500 0.00120241800 975542.239
 
 checkhem() {
   echo "Comparing subcooled p,T and HEM p,h formulations: $*"
-  reference=$(${feenox} ${dir}/thermal-hydraulics-hem.fee "DIM 3" "$@") || exit $?
-  hem=$(${feenox} ${dir}/thermal-hydraulics-hem.fee "TWO_PHASE_MODEL HEM" "$@") || exit $?
+  reference=$(${feenox} ${dir}/thermal-hydraulics-hem.fee "DIM 3" "$@" --snes_atol=1e-12 --snes_rtol=1e-12 --snes_stol=1e-12) || exit $?
+  hem=$(${feenox} ${dir}/thermal-hydraulics-hem.fee "TWO_PHASE_MODEL HEM" "$@" --snes_atol=1e-12 --snes_rtol=1e-12 --snes_stol=1e-12) || exit $?
   printf '%s\nEND_REFERENCE\n%s\n' "${reference}" "${hem}" | awk '
     /^END_REFERENCE$/ {phase=1; next}
     !phase {n++; if (NF!=9) bad=1; for (i=1;i<=NF;i++) ref[n,i]=$i; next}
@@ -516,6 +516,70 @@ if diagnostic=$(${feenox} "${dir}/thermal-hydraulics-hem-inventory.fee" 1e6 1.5e
 fi
 printf '%s\n' "${diagnostic}" | grep -q "sealed nonbranching" || { echo "${diagnostic}"; exit 1; }
 rejecthem "h_0 requires HEM" "DIM 3" inlet outlet "T=400 mdot=0.3" 1e6 "f=0.02" "end_time=0.1" relap7-pipe.msh "h_0(x,y,z)=1.5e6"
+
+for power in 1e6 "(0-1e6)"; do
+  echo "Checking HEM backward-Euler time refinement: ${power}"
+  levels=$(
+    for timestep in 0.02 0.01 0.005 0.0025 0.00125; do
+      result=$(${feenox} "${dir}/thermal-hydraulics-hem-time.fee" "TWO_PHASE_MODEL HEM" \
+        "${timestep}" "${power}" --ts_type=beuler --ts_adapt_type=none) || exit $?
+      printf '%s %s\n' "${timestep}" "${result}"
+    done
+  ) || exit $?
+  printf '%s\n' "${levels}"
+  printf '%s\n' "${levels}" | awk '
+    function abs(x) {return x<0 ? -x : x}
+    function numeric(x) {return x ~ /^[+-]?([0-9]+[.]?[0-9]*|[.][0-9]+)([eE][+-]?[0-9]+)?$/}
+    {
+      if(NF!=9 || abs($1-0.02/2^(NR-1))>1e-12) bad=1
+      for(i=1;i<=NF;i++) if(!numeric($i)) bad=1
+      if($2<0 || $2>2e-6 || $3<0 || $3>2e-6 || abs($4-$1/0.4)>2e-6 ||
+         !($9>0 && $9<1)) bad=1
+      for(j=5;j<=9;j++) value[NR,j]=$j
+    }
+    END {
+      if(NR!=5) bad=1
+      for(j=5;j<=9;j++) {
+        if(j==8) continue
+        for(i=2;i<=4;i++) {
+          coarse=value[i,j]-value[i-1,j]
+          fine=value[i+1,j]-value[i,j]
+          ratio=coarse==0 ? 0 : fine/coarse
+          if(ratio<0.35 || ratio>0.7) {
+            print "non-first-order time refinement at level",i,"column",j,"ratio",ratio
+            bad=1
+          }
+        }
+        limit=j==5 ? 100 : (j==6 ? 0.01 : (j==7 ? 100 : 5e-5))
+        if(abs(value[5,j]-value[4,j])>limit) bad=1
+      }
+      if(bad) print "HEM time-refinement or inventory threshold failed"
+      exit bad
+    }
+  ' || exit 1
+  for timestep in 0.02 0.01 0.005 0.0025 0.00125; do
+    reference=$(${feenox} "${dir}/thermal-hydraulics-hem-time.fee" "DIM 3" "${timestep}" \
+      "${power}" "T_0(x,y,z)=400" 0 --ts_type=beuler --ts_adapt_type=none) || exit $?
+    hem=$(${feenox} "${dir}/thermal-hydraulics-hem-time.fee" "TWO_PHASE_MODEL HEM" "${timestep}" \
+      "${power}" "T_0(x,y,z)=400" 0 --ts_type=beuler --ts_adapt_type=none) || exit $?
+    printf '%s\n%s\n' "${reference}" "${hem}" | awk -v dt="${timestep}" '
+      function abs(x) {return x<0 ? -x : x}
+      function numeric(x) {return x ~ /^[+-]?([0-9]+[.]?[0-9]*|[.][0-9]+)([eE][+-]?[0-9]+)?$/}
+      {
+        if(NF!=8 || $1<0 || $1>2e-6 || $2<0 || $2>2e-6 || abs($3-dt/0.4)>2e-6 || $8!=0) bad=1
+        for(i=1;i<=NF;i++) {
+          if(!numeric($i)) bad=1
+          if(NR==1) ref[i]=$i
+          else if(i>=4 && i<=7) {
+            tolerance=i==4 ? 1e-7 : 1e-8
+            if(abs($i-ref[i])>tolerance*(1+abs(ref[i]))) bad=1
+          }
+        }
+      }
+      END {if(bad) print "subcooled transient HEM equivalence failed at dt="dt; exit(bad || NR!=2)}
+    ' || exit 1
+  done
+done
 
 for flux in 10000 -10000 0; do
   answerzero1 thermal-hydraulics-wall-flux.fee ${flux} 1e-7

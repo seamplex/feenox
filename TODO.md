@@ -100,8 +100,9 @@
        configured components, transient circulation and validation remain
      - sealed HEM heating/cooling verifies consistent p-h initial inventories,
        constant mass, U-U_0=q*A*L*t and crossings at both saturation endpoints;
-       time refinement, subcooled transient equivalence and flowing
-       transients remain
+       fixed-step heat-ramp tests verify first-order time convergence,
+       analytic continuum/discrete heat input and subcooled transient
+       equivalence on five time steps; flowing transients remain
    - add benchmark validation as the implementation matures
    - add slip, drift-flux and other advanced closures afterward
  * thermal-hydraulics dump and restart

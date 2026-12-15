@@ -245,8 +245,15 @@ static int if97_state_from_h(double p, double h, double T_min, double T_max,
   }
   // Enthalpy is monotone in T on each stable branch. Stay on that branch.
   for (int i = 0; i < 100; i++) {
-    th_state_t result = state_pT(p, (T_min+T_max)/2);
-    if (isfinite(result.h) && fabs(result.h-h) <= 1e-7) {
+    double T = (T_min+T_max)/2;
+    th_state_t result = state_pT(p, T);
+    if (T == T_min || T == T_max) {
+      result = fabs(low.h-h) < fabs(high.h-h) ? low : high;
+    }
+    // Resolve temperature to floating-point precision so finite-difference
+    // transient Jacobians do not see a fixed enthalpy-inversion noise floor.
+    if (isfinite(result.h) && (result.h == h || T == T_min || T == T_max) &&
+        fabs(result.h-h) <= 1e-7) {
       result.h = h;
       *state = result;
       return FEENOX_OK;
@@ -254,8 +261,10 @@ static int if97_state_from_h(double p, double h, double T_min, double T_max,
     if (!isfinite(result.h)) break;
     if (result.h < h) {
       T_min = result.T;
+      low = result;
     } else {
       T_max = result.T;
+      high = result;
     }
   }
   feenox_push_error_message("IF97 pressure-enthalpy inversion failed at p=%g Pa, h=%g J/kg", p, h);

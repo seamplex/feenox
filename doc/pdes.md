@@ -341,11 +341,38 @@ weights. Initial pressure and the supplied thermal state are checked too.
 The combined normalized error must remain below `2e-6`, and crossing tests
 require a genuine change of phase fraction, not just clipped endpoint output.
 
-These tests use `snes_atol=snes_rtol=1e-10` and `snes_stol=1e-12`; tighter
-settings can reject subcooled steps despite small inventory errors. This
-increment verifies inventories and phase crossings, not time-step convergence.
-Time refinement, subcooled transient equivalence, and flowing-pipe transients
-are the next verification steps.
+These tests use `snes_atol=snes_rtol=1e-10` and `snes_stol=1e-12`.
+
+[`thermal-hydraulics-hem-time.fee`](../tests/thermal-hydraulics-hem-time.fee)
+adds fixed-step backward-Euler verification with a heat ramp
+`q(t)=q_0*(1+t/t_end)`, for positive and negative `q_0`. Unlike constant
+heating, this introduces a measurable time-integration error. Five steps
+(`0.02`, `0.01`, `0.005`, `0.0025`, `0.00125` s) share `t_end=0.2` s and
+explicitly disable adaptive stepping.
+
+The independent continuum heat input is
+`q_0*A*L*(t+t^2/(2*t_end))`. Backward Euler's right-endpoint quadrature adds
+`q_0*A*L*t*dt/(2*t_end)`. At every step, normalized mass and discrete-energy
+errors must remain below `2e-6`; the final continuum-energy error normalized
+by `abs(q_0)*A*L*t_end` must agree with `dt/(2*t_end)` within `2e-6`.
+Mixture final pressure, temperature, enthalpy and quality must show signed
+successive-difference ratios between `0.35` and `0.7`. Finest-grid changes
+must be below 100 Pa, 0.01 K, 100 J/kg and `5e-5` respectively. Density
+remains constant rather than being assigned a spurious convergence order.
+
+Ten corresponding subcooled heating/cooling cases initialize both the
+default and HEM formulations at 1 MPa and 400 K. They check the same mass
+and heat-quadrature contracts, and compare final pressure within
+`1e-7*(1+abs(reference))`, and temperature, enthalpy and density within
+`1e-8*(1+abs(reference))`.
+
+Stable-branch p-h inversion now resolves temperature to floating-point
+precision while retaining the checked enthalpy residual contract. Stopping
+at a fixed `1e-7` J/kg inversion error had introduced noise into transient
+finite-difference Jacobians, causing inaccurate or rejected fine-step
+subcooled runs. Steady equivalence tests also set explicit nonlinear
+tolerances so their comparisons measure the formulations rather than early
+solver termination. Flowing-pipe transients remain the next increment.
 
 ### Thermodynamic property verification
 

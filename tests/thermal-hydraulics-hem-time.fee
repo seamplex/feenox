@@ -1,0 +1,38 @@
+# Fixed-step backward Euler with an independently integrated heat ramp.
+DEFAULT_ARGUMENT_VALUE 1 "TWO_PHASE_MODEL HEM"
+DEFAULT_ARGUMENT_VALUE 2 0.02
+DEFAULT_ARGUMENT_VALUE 3 1e6
+DEFAULT_ARGUMENT_VALUE 4 "h_0(x,y,z)=1.5e6"
+DEFAULT_ARGUMENT_VALUE 5 quality(0,0,0)
+PROBLEM thermal_hydraulics $1 MESH relap7-pipe.msh
+g_z = 0
+area = 0.01
+power = $3
+end_time = 0.2
+dt = $2
+MATERIAL pipe A=area D_h=0.1 f=0.02 q=power*(1+t/end_time)
+BC inlet mdot=0
+BC outlet mdot=0
+p_0(x,y,z) = 1e6
+$4
+v_0(x,y,z) = 0
+snes_atol = 1e-10
+snes_rtol = 1e-10
+snes_stol = 1e-12
+SOLVE_PROBLEM
+INTEGRATE rho OVER pipe RESULT density_integral
+INTEGRATE rho(x,y,z)*h(x,y,z)-p(x,y,z) OVER pipe RESULT energy_integral
+mass = area*density_integral
+energy = area*energy_integral
+IF in_static
+  initial_mass = mass
+  initial_energy = energy
+ENDIF
+mass_error = max(mass_error,abs(mass/initial_mass-1))
+exact_heat = power*area*2*(t+t^2/(2*end_time))
+# Right-endpoint quadrature adds power*A*L*t*dt/(2*end_time).
+discrete_heat = exact_heat+power*area*2*t*$2/(2*end_time)
+balance_error = max(balance_error,abs(energy-initial_energy-discrete_heat)/(1+abs(power)*area*2*end_time))
+IF done
+  PRINT %.15g mass_error balance_error abs(energy-initial_energy-exact_heat)/(abs(power)*area*2*end_time) p(0,0,0) T(0,0,0) h(0,0,0) rho(0,0,0) $5
+ENDIF
