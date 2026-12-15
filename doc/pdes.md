@@ -436,9 +436,41 @@ An independent 1 MPa homogeneous density from the saturation pair gives
 the small-signal plug-flow estimate `0.2+rho*A*L/mdot`. Finest-mesh 50%
 arrival must agree within 0.005 s. These are independent-axis self-convergence
 and limiting-case checks, not an exact nonlinear-front solution or proof
-that spatial diffusion has vanished. Transient branching and large-amplitude
-phase-front refinement remain later increments. Generated meshes are
-temporary and cleaned up by the runner.
+that spatial diffusion has vanished. Generated meshes are temporary and
+cleaned up by the runner.
+
+[`thermal-hydraulics-hem-phase-front.fee`](../tests/thermal-hydraulics-hem-phase-front.fee)
+extends this coverage to large steps across both saturation boundaries:
+0.75 <-> 0.95 MJ/kg and 2.6 <-> 2.9 MJ/kg, in both flow directions.
+The 64 runs independently halve the nominal backward-Euler timestep from
+0.01 to 0.00125 s at 20 elements, and double the mesh from 5 to 40 elements
+at 0.0025 s. Vapor/mixture cases use the existing 2 m pipe; liquid/mixture
+cases use a 0.02 m pipe at the same area and mass flow to bound the much
+longer liquid transit time without increasing velocity. These short-pipe
+cases exercise transport and phase changes, not a developed-flow benchmark.
+
+The prescribed 1 MPa outlet fixes its saturation enthalpy, allowing an
+interpolated phase-crossing arrival independent of the 10/50/90% response
+levels. Initial/final qualities must occupy the intended different phase
+regimes, and every response and phase crossing must occur between 0.2 and
+0.8 s. Startup and nodal mass/energy errors remain below `1e-7`; final
+response remains in `[0.97,1.002]`. Large-signal backward excursions are
+bounded by `2e-4`, separately from the stricter small-signal check.
+
+Newton step rejection is limited to two halvings, and measured timestep
+departures may not exceed 75% of the nominal step (within `1e-8`).
+Some condensation startup steps need these cutbacks: this is nominal-step
+refinement with bounded rejection, not strictly fixed-step convergence.
+Successive absolute arrival/width changes may initially grow by at most
+a factor of two, but the final change must be below 0.95 times the preceding
+change, allowing 0.0001 s for interpolation effects near small differences.
+Final saturation-arrival changes are limited to 0.004 s; 50% arrival changes
+to 0.004 s in time and 0.01 s in mesh refinement. Other changes are limited
+to 0.01 s in time and 0.015 s in mesh refinement. Width must
+decrease at every level and remain below 0.1 s on the finest level.
+No constant-density residence-time limit or formal first-order rate is
+claimed for these nonlinear fronts. Transient branching and experimental
+two-phase benchmark validation remain later increments.
 
 ### Thermodynamic property verification
 

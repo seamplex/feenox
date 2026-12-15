@@ -3,6 +3,9 @@ If (!Exists(N))
   N = 20;
 EndIf
 Transfinite Curve{1} = N+1;
+If (Exists(PipeLength))
+  Dilate {{0, 0, 0}, PipeLength/2} { Curve{1}; }
+EndIf
 If (Exists(Orientation))
   If (Orientation)
     ReverseMesh Curve{1};

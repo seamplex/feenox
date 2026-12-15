@@ -626,6 +626,95 @@ done
 rm -f "${transport_mesh}"
 trap - EXIT HUP INT TERM
 
+checkhemphasefront() {
+  cells=$1
+  timestep=$2
+  shift 2
+  result=$(${feenox} "${dir}/thermal-hydraulics-hem-phase-front.fee" "$@" 0 unused=0 "${phase_base}" \
+    "${cells}" "${phase_mesh}" "${timestep}" 0.8 "${phase_length}" "${phase_saturation}" \
+    --ts_type=beuler --ts_adapt_type=none --ts_max_reject=2) || exit $?
+  printf '%s\n' "${result}" | awk -v base="${phase_base}" -v sat="${phase_saturation}" '
+    function numeric(x) {return x ~ /^[+-]?([0-9]+[.]?[0-9]*|[.][0-9]+)([eE][+-]?[0-9]+)?$/}
+    {for(i=1;i<=NF;i++) if(!numeric($i)) bad=1}
+    NR==1 {if(NF!=3) bad=1; for(i=1;i<=NF;i++) if($i<0 || $i>1e-7) bad=1}
+    NR==2 {
+      if(NF!=4 || $1<0 || $1>1 || $2<0 || $2>1 || !($4>0) ||
+         !((base-sat)*($3-sat)<0)) bad=1
+      if(sat<1e6) {
+        if(base<sat && !($1==0 && $2>0 && $2<1)) bad=1
+        if(base>sat && !($1>0 && $1<1 && $2==0)) bad=1
+      } else {
+        if(base<sat && !($1>0 && $1<1 && $2==1)) bad=1
+        if(base>sat && !($1==1 && $2>0 && $2<1)) bad=1
+      }
+    }
+    NR==3 {
+      if(NF!=6 || !($1>0.2 && $1<$2 && $2<$3 && $3<0.8) ||
+         $4<=0 || $5<0.97 || $5>1.002 || $6<0 || $6>2e-4) bad=1
+      t10=$1; t50=$2; t90=$3; width=$4
+    }
+    NR==4 {
+      if(NF!=3 || !($1>0.2 && $1<0.8 && $2>0 && $2<1) || $3<0 || $3>0.75+1e-8) bad=1
+      if(($2<0.1 && !($1<t10)) || ($2>0.1 && $2<0.5 && !($1>t10 && $1<t50)) ||
+         ($2>0.5 && $2<0.9 && !($1>t50 && $1<t90)) || ($2>0.9 && !($1>t90))) bad=1
+      printf "%.15g %.15g %.15g %.15g %.15g\n",t10,t50,t90,width,$1
+    }
+    END {if(bad || NR!=4) {print "invalid HEM phase-front response" > "/dev/stderr"; exit 1}}
+  ' || { echo "${result}" >&2; exit 1; }
+}
+phase_mesh=$(mktemp "${TMPDIR:-/tmp}/feenox-hem-phase-XXXXXX.msh") || exit $?
+trap 'rm -f "${phase_mesh}"' EXIT
+trap 'exit 1' HUP INT TERM
+for ends in "inlet outlet 1" "outlet inlet (0-1)"; do
+  for state in "2.6e6 3e5" "2.9e6 (0-3e5)" "7.5e5 2e5" "9.5e5 (0-2e5)"; do
+    set -- ${state}
+    phase_base=$1
+    phase_amplitude=$2
+    case "${phase_base}" in
+      7.5e5|9.5e5) phase_saturation=762682.84433541063; phase_length=0.02 ;;
+      *) phase_saturation=2777119.5376846618; phase_length=2 ;;
+    esac
+    set -- ${ends}
+    echo "Checking large-amplitude HEM phase-front refinement: ${ends} ${state}"
+    for axis in time mesh; do
+      levels=$(
+        for level in 1 2 3 4; do
+          if test "${axis}" = time; then
+            cells=20
+            timestep=$(awk -v level="${level}" 'BEGIN {print 0.01/2^(level-1)}')
+          else
+            cells=$(awk -v level="${level}" 'BEGIN {print 5*2^(level-1)}')
+            timestep=0.0025
+          fi
+          gmsh -v 0 -1 -setnumber N "${cells}" -setnumber PipeLength "${phase_length}" \
+            "${dir}/thermal-hydraulics-hem-heated.geo" -o "${phase_mesh}" || exit $?
+          arrivals=$(checkhemphasefront "${cells}" "${timestep}" "$1" "$2" "$3" "${phase_amplitude}") || exit $?
+          printf '%s %s\n' "${level}" "${arrivals}"
+        done
+      ) || exit $?
+      printf '%s\n' "${levels}"
+      printf '%s\n' "${levels}" | awk -v axis="${axis}" '
+        function abs(x) {return x<0 ? -x : x}
+        {if(NF!=6 || $1!=NR) bad=1; for(j=2;j<=6;j++) v[NR,j]=$j}
+        END {
+          for(j=2;j<=6;j++) {
+            coarse=abs(v[2,j]-v[1,j]); middle=abs(v[3,j]-v[2,j]); fine=abs(v[4,j]-v[3,j])
+            if(middle>2*coarse+1e-4 || fine>0.95*middle+1e-4) bad=1
+            limit=axis=="time" ? 0.01 : 0.015
+            if(j==3) limit=axis=="time" ? 0.004 : 0.01
+            if(j==6) limit=0.004
+            if(fine>limit) bad=1
+          }
+          if(!(v[4,5]<v[3,5] && v[3,5]<v[2,5] && v[2,5]<v[1,5]) || v[4,5]>0.1) bad=1
+          if(bad || NR!=4) {print "HEM nonlinear phase-front " axis "-refinement failure"; exit 1}
+        }
+      ' || exit 1
+    done
+  done
+done
+rm -f "${phase_mesh}"
+trap - EXIT HUP INT TERM
+
 for power in 1e6 "(0-1e6)"; do
   echo "Checking HEM backward-Euler time refinement: ${power}"
   levels=$(

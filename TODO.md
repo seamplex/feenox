@@ -109,8 +109,12 @@
        boundary mass/energy fluxes including pressure-endpoint storage;
        small-signal transport time/mesh refinement verifies outlet arrival,
        decreasing front spreading, independent residence-time limit and
-       conservation in both directions; large-amplitude phase-front
-       refinement and transient branching remain
+       conservation in both directions; large-amplitude steps across both
+       saturation boundaries verify independent nominal-time/mesh
+       refinement, phase arrivals, narrowing fronts and conservation in
+       both directions, with explicitly bounded Newton timestep cutbacks;
+       strictly fixed-step large-amplitude verification and transient
+       branching remain
    - add benchmark validation as the implementation matures
    - add slip, drift-flux and other advanced closures afterward
  * thermal-hydraulics dump and restart

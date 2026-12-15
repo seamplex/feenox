@@ -1,0 +1,19 @@
+INCLUDE thermal-hydraulics-hem-transport.fee
+DEFAULT_ARGUMENT_VALUE 13 2777119.5376846618
+# The outlet pressure is fixed at 1 MPa, so its saturation enthalpy is fixed.
+sat_h = $13
+target_response = (sat_h-h_base)/$4
+IF in_static
+  phase_response = response
+  phase_time = t
+ELSE
+  grid_error = max(grid_error,abs(step/$10-1))
+  IF response>target_response&phase_response<target_response
+    phase_arrival = phase_time+(t-phase_time)*(target_response-phase_response)/(response-phase_response)
+  ENDIF
+  phase_response = response
+  phase_time = t
+ENDIF
+IF done
+  PRINT %.15g phase_arrival target_response grid_error
+ENDIF
