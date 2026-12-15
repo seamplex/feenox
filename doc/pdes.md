@@ -10,7 +10,7 @@
 
 The default model remains single-phase IF97 region-1 liquid water with nodal
 pressure and temperature unknowns. Opt-in `TWO_PHASE_MODEL HEM` instead uses
-pressure and specific enthalpy in the restricted steady solver described below.
+pressure and specific enthalpy in the restricted solver described below.
 Pipe mass flows and nodal mass and internal-energy inventories retain their
 existing balance equations.
 
@@ -107,7 +107,7 @@ The current solver intentionally supports only:
    `q_wall` uses `P_h` (m), defaulting to `4*A/D_h`;
  * the checked property pressure domain documented above.
 
-Transients, heat structures, pumps, configured junctions (including point
+Flowing or branching HEM transients, heat structures, pumps, configured junctions (including point
 material junction models), stagnation conditions, wall temperature `T_wall`
 and heat-transfer coefficient `h_wall` are rejected explicitly. There is no
 implicit boiling/condensation heat-transfer correlation or quality boundary
@@ -307,6 +307,45 @@ set the seed signs. This avoids starting the quadratic momentum balance at
 zero flow; gravity, heating and acceleration are still handled by the full
 nonlinear residual, not the initial estimate. Existing stagnation-boundary
 seeding and default single-phase behavior are unchanged.
+
+### First transient HEM increment: sealed inventories
+
+Transient HEM currently supports only sealed nonbranching pipes without
+stream-state or pressure boundaries. Endpoint `mdot=0` or `v=0` conditions
+are allowed; absent endpoint flow conditions also imply no external flow.
+The existing prescribed-friction and heat-source restrictions still apply.
+Flowing transients, transient branching and configured components remain
+explicitly unsupported.
+
+Specify `p_0(x,y,z)` in Pa and either `h_0(x,y,z)` in J/kg or a subcooled
+`T_0(x,y,z)` in K. The function argument count follows the problem's embedding
+dimension. `h_0` requires HEM and cannot be combined with `T_0`; it uses the
+checked pressure-enthalpy evaluator and supports all three phase regimes.
+`T_0` is converted to enthalpy at the initial pressure. Initial `v_0` uses
+the pressure-enthalpy density with HEM rather than interpreting enthalpy as
+temperature. The existing `mdot_0`/`v_0` mutual exclusion remains.
+
+Initial fields skip the steady solve and initialize each control volume with
+`M=V*rho` and `U=V*(rho*h-p)`. The existing implicit PETSc time integration
+and mass/internal-energy residuals are reused, including invalid-trial-state
+domain reporting. For a rigid sealed volume, phase evolution is isochoric,
+not isobaric: cooling can cause liquid to enter the dome or vapor to condense,
+while heating can take a mixture into either pure-phase region.
+
+[`thermal-hydraulics-hem-inventory.fee`](../tests/thermal-hydraulics-hem-inventory.fee)
+checks uniform heating/cooling and zero power, temperature-based subcooled
+initialization, and crossings from liquid/vapor into the dome and from the
+dome into liquid/vapor. At every time step it verifies total mass, spatial
+uniformity and `U(t)-U(0)=q*A*L*t`, using the nodal half-element inventory
+weights. Initial pressure and the supplied thermal state are checked too.
+The combined normalized error must remain below `2e-6`, and crossing tests
+require a genuine change of phase fraction, not just clipped endpoint output.
+
+These tests use `snes_atol=snes_rtol=1e-10` and `snes_stol=1e-12`; tighter
+settings can reject subcooled steps despite small inventory errors. This
+increment verifies inventories and phase crossings, not time-step convergence.
+Time refinement, subcooled transient equivalence, and flowing-pipe transients
+are the next verification steps.
 
 ### Thermodynamic property verification
 

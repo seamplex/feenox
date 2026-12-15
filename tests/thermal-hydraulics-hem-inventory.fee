@@ -1,0 +1,42 @@
+DEFAULT_ARGUMENT_VALUE 1 1e6
+DEFAULT_ARGUMENT_VALUE 2 1.5e6
+DEFAULT_ARGUMENT_VALUE 3 0.2
+DEFAULT_ARGUMENT_VALUE 4 "h_0(x,y,z)=initial_h"
+DEFAULT_ARGUMENT_VALUE 5 "unused=0"
+DEFAULT_ARGUMENT_VALUE 6 "h(0,0,0)-initial_h"
+PROBLEM thermal_hydraulics TWO_PHASE_MODEL HEM MESH relap7-pipe.msh
+g_z = 0
+area = 0.01
+source = $1
+initial_h = $2
+MATERIAL pipe A=area D_h=0.1 f=0.02 q=source
+BC inlet mdot=0
+BC outlet mdot=0
+p_0(x,y,z) = 1e6
+$4
+v_0(x,y,z) = 0
+$5
+end_time = $3
+dt = 0.01
+snes_atol = 1e-10
+snes_rtol = 1e-10
+snes_stol = 1e-12
+SOLVE_PROBLEM
+INTEGRATE rho OVER pipe RESULT density_integral
+INTEGRATE rho(x,y,z)*h(x,y,z)-p(x,y,z) OVER pipe RESULT energy_integral
+mass = area*density_integral
+energy = area*energy_integral
+IF in_static
+  initial_mass = mass
+  initial_energy = energy
+  initial_quality = quality(0,0,0)
+  initial_pressure = p(0,0,0)
+  initial_state_error = abs(initial_pressure/1e6-1)+abs($6)/3e6
+ENDIF
+mass_error = max(mass_error,abs(mass/initial_mass-1))
+energy_error = max(energy_error,abs(energy-initial_energy-source*area*2*t)/(1+abs(source)*area*2*end_time))
+uniform_error = max(uniform_error,sum(abs(p(0.4*i,0,0)-p(0,0,0))/1e6+abs(h(0.4*i,0,0)-h(0,0,0))/3e6+abs(mdot(0.4*i,0,0)),i,0,5))
+IF done
+  PRINT mass_error+energy_error+uniform_error+initial_state_error
+  PRINT %.12g initial_quality quality(0,0,0) p(0,0,0) T(0,0,0)
+ENDIF

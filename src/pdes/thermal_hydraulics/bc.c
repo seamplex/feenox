@@ -51,7 +51,7 @@ int feenox_problem_bc_parse_thermal_hydraulics(bc_data_t *bc_data, const char *l
     
 ///bc_thermal_hydraulics+T+usage T=<expr>
 ///bc_thermal_hydraulics+T+desc Temperature (in K) of the fluid that enters the domain through the node.
-///bc_thermal_hydraulics+T+detail At least one `T`, `rho`, `T0` or HEM `h` is needed, unless the problem is a transient with an initial condition `T_0`. It cannot be combined with `rho`, `h` or `p0` at the same node, and is normally paired with `v`, `mdot`, or `p`.
+///bc_thermal_hydraulics+T+detail At least one `T`, `rho`, `T0` or HEM `h` is needed, unless the problem is a transient with an initial condition `T_0` or HEM `h_0`. It cannot be combined with `rho`, `h` or `p0` at the same node, and is normally paired with `v`, `mdot`, or `p`.
   } else if (strcmp(lhs, "T") == 0) {
     bc_data->type_phys = BC_TYPE_TH_TEMPERATURE;
     

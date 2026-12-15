@@ -66,7 +66,8 @@
        entering conditions, prescribed q and q_wall; forward/reverse
        subcooled equivalence and heated boiling/condensing conservation tests
        in place; ideal steady branching/mixing/splitting supported;
-       configured components and transients remain
+       sealed nonbranching HEM transients with p_0 and h_0/T_0 supported;
+       configured components and flowing transients remain
    - `FLUID` to choose light or heavy water or another fluid
    - `TWO_PHASE_MODEL` to choose the formulation
    - implement a homogeneous-equilibrium or homogeneous-mixture model first
@@ -97,6 +98,10 @@
        reversed flow/elements; solved distributions, equal path pressure
        drops, connection mixing and full conservation checked;
        configured components, transient circulation and validation remain
+     - sealed HEM heating/cooling verifies consistent p-h initial inventories,
+       constant mass, U-U_0=q*A*L*t and crossings at both saturation endpoints;
+       time refinement, subcooled transient equivalence and flowing
+       transients remain
    - add benchmark validation as the implementation matures
    - add slip, drift-flux and other advanced closures afterward
  * thermal-hydraulics dump and restart

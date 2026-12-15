@@ -82,6 +82,8 @@ int feenox_problem_parse_time_init_thermal_hydraulics(void) {
 ///pr_thermal_hydraulics+T_0+description For transients, any prescribed initial field skips the t=0 steady solve. Unspecified fluid fields use the boundary-based initial guess.
 ///pr_thermal_hydraulics+T_0+description A transient with T_0 need not prescribe a temperature or density boundary condition, allowing initially filled circulating loops.
 ///pr_thermal_hydraulics+p_0+description Initial pressure (Pa), as a function of the spatial coordinates.
+///pr_thermal_hydraulics+h_0+description HEM initial specific enthalpy (J/kg), as a function of the spatial coordinates. Mutually exclusive with `T_0`. Evaluated with `p_0` within the checked IF97 domain; mass and internal-energy inventories are initialized consistently.
+///pr_thermal_hydraulics+h_0+description Transient HEM currently requires `p_0` and either `h_0` or subcooled `T_0`, and supports only sealed nonbranching pipes.
 ///pr_thermal_hydraulics+v_0+description Initial signed pipe velocity (m/s), evaluated at element centers. Mutually exclusive with `mdot_0`.
 ///pr_thermal_hydraulics+mdot_0+description Initial signed mass flow (kg/s), evaluated at element centers.
 ///pr_thermal_hydraulics+T_solid_0+description Initial solid temperature (K), with the radius (rods and tubes) or the transverse distance (plates) as the first argument followed by the spatial coordinates.
@@ -161,9 +163,9 @@ int feenox_problem_init_runtime_thermal_hydraulics(void) {
   
 #ifdef HAVE_PETSC
 
-  if (thermal_hydraulics.hem && (feenox_special_var_value(end_time) != 0 ||
+  if (thermal_hydraulics.hem && (
       thermal_hydraulics.heat_structures != NULL || thermal_hydraulics.points != NULL)) {
-    feenox_push_error_message("HEM currently supports only steady plain pipes without heat structures or point components");
+    feenox_push_error_message("HEM supports pipes without heat structures or point components");
     return FEENOX_ERROR;
   }
   

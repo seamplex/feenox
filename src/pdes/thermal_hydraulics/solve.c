@@ -152,8 +152,20 @@ static int thermal_hydraulics_liquid_state(double p, double T, th_state_t *state
 
 static int thermal_hydraulics_hem_scope(void) {
   if (feenox_special_var_value(end_time) != 0) {
-    feenox_push_error_message("HEM currently supports only steady problems");
-    return FEENOX_ERROR;
+    if (feenox_get_function_ptr("p_0") == NULL ||
+        (feenox_get_function_ptr("h_0") == NULL && feenox_get_function_ptr("T_0") == NULL)) {
+      feenox_push_error_message("transient HEM requires p_0 and h_0 or T_0 for a sealed pipe");
+      return FEENOX_ERROR;
+    }
+    for (size_t j = 0; j < thermal_hydraulics.n_nodes; j++) {
+      th_node_t *node = &thermal_hydraulics.nodes[j];
+      if (node->n_pipes > 2 || node->has_p || node->has_p0 || node->has_T0 ||
+          node->has_T || node->has_rho || node->has_h ||
+          (node->has_mdot && node->mdot_bc != 0) || (node->has_v && node->v_bc != 0)) {
+        feenox_push_error_message("transient HEM currently supports only sealed nonbranching pipes without stream boundaries");
+        return FEENOX_ERROR;
+      }
+    }
   }
   for (size_t j = 0; j < thermal_hydraulics.n_nodes; j++) {
     th_node_t *node = &thermal_hydraulics.nodes[j];
@@ -192,6 +204,7 @@ static int thermal_hydraulics_update(void) {
 static int thermal_hydraulics_has_initial_fields(void) {
   return feenox_special_var_value(end_time) > 0 &&
          (feenox_get_function_ptr("p_0") != NULL || feenox_get_function_ptr("T_0") != NULL ||
+          feenox_get_function_ptr("h_0") != NULL ||
           feenox_get_function_ptr("mdot_0") != NULL || feenox_get_function_ptr("v_0") != NULL ||
           feenox_get_function_ptr("T_solid_0") != NULL);
 }
@@ -897,15 +910,19 @@ static double thermal_hydraulics_interface_heat(th_heat_structure_t *hs, size_t 
 }
 
 static int thermal_hydraulics_set_initial_conditions(PetscScalar *x) {
-  const char *names[] = {"p_0", "T_0", "mdot_0", "v_0", "T_solid_0"};
-  function_t *f[5];
-  for (int i = 0; i < 5; i++) {
+  const char *names[] = {"p_0", "T_0", "mdot_0", "v_0", "T_solid_0", "h_0"};
+  function_t *f[6];
+  for (int i = 0; i < 6; i++) {
     f[i] = feenox_get_function_ptr(names[i]);
     int dim = feenox.pde.dim+(i == 4);
     if (f[i] != NULL && f[i]->n_arguments != dim) {
       feenox_push_error_message("initial condition '%s' needs %d arguments", names[i], dim);
       return FEENOX_ERROR;
     }
+  }
+  if (f[5] != NULL && (!thermal_hydraulics.hem || f[1] != NULL)) {
+    feenox_push_error_message("h_0 requires HEM and cannot be combined with T_0");
+    return FEENOX_ERROR;
   }
   if (f[2] != NULL && f[3] != NULL) {
     feenox_push_error_message("give either mdot_0 or v_0, not both");
@@ -918,11 +935,23 @@ static int thermal_hydraulics_set_initial_conditions(PetscScalar *x) {
   for (size_t j = 0; j < thermal_hydraulics.n_nodes; j++) {
     double *xx = feenox.pde.mesh->node[j].x;
     if (f[0] != NULL) x[TH_P(j)] = feenox_function_eval(f[0], xx);
-    if (f[1] != NULL) x[TH_STATE(j)] = feenox_function_eval(f[1], xx);
-    if (!isfinite(x[TH_P(j)]) || x[TH_P(j)] <= 0 || !isfinite(x[TH_STATE(j)]) ||
+    if (thermal_hydraulics.hem) {
+      if (f[1] != NULL) {
+        th_state_t state;
+        feenox_call(thermal_hydraulics_liquid_state(x[TH_P(j)], feenox_function_eval(f[1], xx), &state));
+        x[TH_STATE(j)] = state.h;
+      } else if (f[5] != NULL) {
+        x[TH_STATE(j)] = feenox_function_eval(f[5], xx);
+      }
+      th_hem_state_t state;
+      feenox_call(thermal_hydraulics_state(x, j, &state));
+    } else {
+      if (f[1] != NULL) x[TH_STATE(j)] = feenox_function_eval(f[1], xx);
+      if (!isfinite(x[TH_P(j)]) || x[TH_P(j)] <= 0 || !isfinite(x[TH_STATE(j)]) ||
         x[TH_STATE(j)] < thermal_hydraulics.fluid.T_min || x[TH_STATE(j)] > thermal_hydraulics.fluid.T_max) {
-      feenox_push_error_message("invalid initial fluid pressure or temperature at node %ld", feenox.pde.mesh->node[j].tag);
-      return FEENOX_ERROR;
+        feenox_push_error_message("invalid initial fluid pressure or temperature at node %ld", feenox.pde.mesh->node[j].tag);
+        return FEENOX_ERROR;
+      }
     }
     for (th_heat_structure_t *hs = thermal_hydraulics.heat_structures; hs != NULL; hs = hs->hh.next) {
       const double *xs = thermal_hydraulics_station_point(hs, j);
@@ -951,7 +980,14 @@ static int thermal_hydraulics_set_initial_conditions(PetscScalar *x) {
     if (f[3] != NULL) {
       double p = 0.5*(x[TH_P(pipe->a)]+x[TH_P(pipe->b)]);
       double T = 0.5*(x[TH_STATE(pipe->a)]+x[TH_STATE(pipe->b)]);
-      th_state_t state = thermal_hydraulics.fluid.state_pT(p, T);
+      th_state_t state;
+      if (thermal_hydraulics.hem) {
+        th_hem_state_t evaluated;
+        feenox_call(thermal_hydraulics.fluid.state_ph(p, T, &evaluated));
+        state = evaluated.state;
+      } else {
+        state = thermal_hydraulics.fluid.state_pT(p, T);
+      }
       x[TH_MDOT(k)] = state.rho*pipe->A*feenox_function_eval(f[3], xx);
     }
     if (!isfinite(x[TH_MDOT(k)])) {
@@ -1470,7 +1506,8 @@ static int thermal_hydraulics_update_properties(void) {
     feenox_push_error_message("steady-state thermal_hydraulics problems need at least one pressure boundary condition 'p' or 'p0'");
     return FEENOX_ERROR;
   }
-  if (n_T == 0 && !(feenox_special_var_value(end_time) > 0 && feenox_get_function_ptr("T_0") != NULL)) {
+  if (n_T == 0 && !(feenox_special_var_value(end_time) > 0 &&
+      (feenox_get_function_ptr("T_0") != NULL || (thermal_hydraulics.hem && feenox_get_function_ptr("h_0") != NULL)))) {
     feenox_push_error_message("thermal_hydraulics problems need at least one boundary condition with temperature 'T', density 'rho', stagnation temperature 'T0' or HEM enthalpy 'h'");
     return FEENOX_ERROR;
   }

@@ -138,10 +138,11 @@ rejecthem "selected once" "TWO_PHASE_MODEL HEM TWO_PHASE_MODEL HEM"
 for properties in "f=0" "f=-1" "roughness=0" "f=0.02 T_wall=400" "f=0.02 h_wall=1"; do
   rejecthem "positive explicit Darcy factor" "TWO_PHASE_MODEL HEM" inlet outlet "T=400 mdot=0.3" 1e6 "${properties}"
 done
-for declaration in "end_time=1" "JUNCTION POINT inlet" \
+rejecthem "transient HEM requires" "TWO_PHASE_MODEL HEM" inlet outlet "T=400 mdot=0.3" 1e6 "f=0.02" "end_time=1"
+for declaration in "JUNCTION POINT inlet" \
                    "PUMP POINT inlet HEAD 1 DIRECTION 1 0 0" \
                    "HEAT_STRUCTURE PIPE pipe FUEL fuel"; do
-  rejecthem "steady plain pipes" "TWO_PHASE_MODEL HEM" inlet outlet "T=400 mdot=0.3" 1e6 "f=0.02" "${declaration}"
+  rejecthem "without heat structures or point components" "TWO_PHASE_MODEL HEM" inlet outlet "T=400 mdot=0.3" 1e6 "f=0.02" "${declaration}"
 done
 rejecthem "without junction or stagnation" "TWO_PHASE_MODEL HEM" inlet outlet "p0=1.005e6 T0=400"
 rejecthem "subcooled liquid" "TWO_PHASE_MODEL HEM" inlet outlet "T=700 mdot=0.3"
@@ -471,6 +472,50 @@ for source in 1e6 -1e6; do
   answerzero1 thermal-hydraulics-inventory.fee "${source}" 1e-7
   exitifwrong $?
 done
+
+checkheminventory() {
+  echo "Checking sealed transient HEM: $*"
+  result=$(${feenox} "${dir}/thermal-hydraulics-hem-inventory.fee" "$@" --options_left=0) || exit $?
+  printf '%s\n' "${result}" | awk -v crossing="${crossing}" '
+    function numeric(x) {return x ~ /^[+-]?([0-9]+[.]?[0-9]*|[.][0-9]+)([eE][+-]?[0-9]+)?$/}
+    {for(i=1;i<=NF;i++) if(!numeric($i)) bad=1}
+    NR==1 {if(NF!=1 || $1<0 || $1>2e-6) bad=1; next}
+    NR==2 {
+      if(NF!=4 || $1<0 || $1>1 || $2<0 || $2>1 || $3<611.213 || $3>16529200 || $4<273.15 || $4>1073.15) bad=1
+      if(crossing=="liquid-mixture" && !($1==0 && $2>1e-8 && $2<1)) bad=1
+      if(crossing=="mixture-liquid" && !($1>1e-8 && $1<1 && $2==0)) bad=1
+      if(crossing=="vapor-mixture" && !($1==1 && $2>0 && $2<1-1e-8)) bad=1
+      if(crossing=="mixture-vapor" && !($1>0 && $1<1-1e-8 && $2==1)) bad=1
+    }
+    END {exit (bad || NR!=2)}
+  ' || { echo "HEM inventory or crossing error: ${result}"; exit 1; }
+}
+crossing=none
+for source in 1e6 "(0-1e6)" 0; do
+  checkheminventory "${source}" 1.5e6
+done
+checkheminventory 1e6 4e5 0.2 "T_0(x,y,z)=400" unused=0 "T(0,0,0)-400"
+crossing=liquid-mixture
+checkheminventory "(0-1e6)" 762681.8443354106
+crossing=mixture-liquid
+checkheminventory 1e6 762683.04577908
+crossing=vapor-mixture
+checkheminventory "(0-1e5)" 2777120.537684662
+crossing=mixture-vapor
+checkheminventory 1e5 2777119.336240993
+for invalid in "h_0(x)=1.5e6" "h_0(x,y,z)=1e8" "h_0(x,y,z)=1.5e6"; do
+  extra=unused=0
+  if [ "${invalid}" = "h_0(x,y,z)=1.5e6" ]; then extra="T_0(x,y,z)=400"; fi
+  if diagnostic=$(${feenox} "${dir}/thermal-hydraulics-hem-inventory.fee" 1e6 1.5e6 0.2 "${invalid}" "${extra}" 2>&1); then
+    echo "expected invalid HEM initial-state rejection: ${invalid}"; exit 1
+  fi
+  printf '%s\n' "${diagnostic}" | grep -q "needs 3 arguments\|enthalpy\|cannot be combined" || { echo "${diagnostic}"; exit 1; }
+done
+if diagnostic=$(${feenox} "${dir}/thermal-hydraulics-hem-inventory.fee" 1e6 1.5e6 0.2 "h_0(x,y,z)=initial_h" "BC inlet mdot=1" 2>&1); then
+  echo "expected flowing transient HEM rejection"; exit 1
+fi
+printf '%s\n' "${diagnostic}" | grep -q "sealed nonbranching" || { echo "${diagnostic}"; exit 1; }
+rejecthem "h_0 requires HEM" "DIM 3" inlet outlet "T=400 mdot=0.3" 1e6 "f=0.02" "end_time=0.1" relap7-pipe.msh "h_0(x,y,z)=1.5e6"
 
 for flux in 10000 -10000 0; do
   answerzero1 thermal-hydraulics-wall-flux.fee ${flux} 1e-7
