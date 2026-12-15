@@ -27,7 +27,7 @@ int feenox_problem_parse_problem_thermal_hydraulics(const char *token) {
 
   // TODO: FLUID keyword to choose the equation of state
 ///kw_pde+PROBLEM+detail For `thermal_hydraulics`, optional `TWO_PHASE_MODEL HEM` selects pressure-enthalpy unknowns instead of the default pressure-temperature single-phase model.
-///kw_pde+PROBLEM+detail HEM supports steady pipes and ideal branching/mixing connections with explicit positive Darcy factors, prescribed volumetric power or wall heat flux, and entering `h` or subcooled-liquid `T`/`rho`. Connections share pressure and enthalpy and mix conservatively, without additional junction losses. Transient HEM is restricted to sealed nonbranching pipes initialized with `p_0` and `h_0` or subcooled `T_0`. Heat structures, point components, wall-temperature models and stagnation boundaries are rejected.
+///kw_pde+PROBLEM+detail HEM supports steady pipes and ideal branching/mixing connections with explicit positive Darcy factors, prescribed volumetric power or wall heat flux, and entering `h` or subcooled-liquid `T`/`rho`. Connections share pressure and enthalpy and mix conservatively, without additional junction losses. Transient HEM supports sealed or flowing nonbranching pipes, with steady-state startup or explicit initial fields. Heat structures, point components, wall-temperature models and stagnation boundaries are rejected.
   if (token != NULL && strcasecmp(token, "TWO_PHASE_MODEL") == 0) {
     const char *model = feenox_get_next_token(NULL);
     if (model == NULL || strcasecmp(model, "HEM") != 0) {

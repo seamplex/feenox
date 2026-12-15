@@ -152,17 +152,10 @@ static int thermal_hydraulics_liquid_state(double p, double T, th_state_t *state
 
 static int thermal_hydraulics_hem_scope(void) {
   if (feenox_special_var_value(end_time) != 0) {
-    if (feenox_get_function_ptr("p_0") == NULL ||
-        (feenox_get_function_ptr("h_0") == NULL && feenox_get_function_ptr("T_0") == NULL)) {
-      feenox_push_error_message("transient HEM requires p_0 and h_0 or T_0 for a sealed pipe");
-      return FEENOX_ERROR;
-    }
     for (size_t j = 0; j < thermal_hydraulics.n_nodes; j++) {
       th_node_t *node = &thermal_hydraulics.nodes[j];
-      if (node->n_pipes > 2 || node->has_p || node->has_p0 || node->has_T0 ||
-          node->has_T || node->has_rho || node->has_h ||
-          (node->has_mdot && node->mdot_bc != 0) || (node->has_v && node->v_bc != 0)) {
-        feenox_push_error_message("transient HEM currently supports only sealed nonbranching pipes without stream boundaries");
+      if (node->n_pipes > 2) {
+        feenox_push_error_message("transient HEM currently supports only nonbranching pipes");
         return FEENOX_ERROR;
       }
     }

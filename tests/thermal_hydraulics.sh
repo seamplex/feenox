@@ -138,7 +138,6 @@ rejecthem "selected once" "TWO_PHASE_MODEL HEM TWO_PHASE_MODEL HEM"
 for properties in "f=0" "f=-1" "roughness=0" "f=0.02 T_wall=400" "f=0.02 h_wall=1"; do
   rejecthem "positive explicit Darcy factor" "TWO_PHASE_MODEL HEM" inlet outlet "T=400 mdot=0.3" 1e6 "${properties}"
 done
-rejecthem "transient HEM requires" "TWO_PHASE_MODEL HEM" inlet outlet "T=400 mdot=0.3" 1e6 "f=0.02" "end_time=1"
 for declaration in "JUNCTION POINT inlet" \
                    "PUMP POINT inlet HEAD 1 DIRECTION 1 0 0" \
                    "HEAT_STRUCTURE PIPE pipe FUEL fuel"; do
@@ -271,13 +270,15 @@ for orientation in 0 1; do
     done
   done
 done
-for declaration in "BC connection h=1.5e6" "MATERIAL connection K=1"; do
+for declaration in "BC connection h=1.5e6" "MATERIAL connection K=1" "end_time=0.1"; do
   if diagnostic=$(${feenox} "${dir}/thermal-hydraulics-hem-branching.fee" 0 4e5 3e6 0 \
       "${branching_mesh}" "${sign}" "${sign}" "${declaration}" 2>&1); then
     echo "expected rejection of HEM non-ideal connection: ${declaration}"
     exit 1
   fi
-  printf '%s\n' "${diagnostic}" | grep -q "without junction or stagnation" || { echo "${diagnostic}"; exit 1; }
+  expected="without junction or stagnation"
+  if [ "${declaration}" = "end_time=0.1" ]; then expected="nonbranching pipes"; fi
+  printf '%s\n' "${diagnostic}" | grep -q "${expected}" || { echo "${diagnostic}"; exit 1; }
 done
 rm -f "${branching_mesh}"
 trap - EXIT HUP INT TERM
@@ -511,11 +512,36 @@ for invalid in "h_0(x)=1.5e6" "h_0(x,y,z)=1e8" "h_0(x,y,z)=1.5e6"; do
   fi
   printf '%s\n' "${diagnostic}" | grep -q "needs 3 arguments\|enthalpy\|cannot be combined" || { echo "${diagnostic}"; exit 1; }
 done
-if diagnostic=$(${feenox} "${dir}/thermal-hydraulics-hem-inventory.fee" 1e6 1.5e6 0.2 "h_0(x,y,z)=initial_h" "BC inlet mdot=1" 2>&1); then
-  echo "expected flowing transient HEM rejection"; exit 1
-fi
-printf '%s\n' "${diagnostic}" | grep -q "sealed nonbranching" || { echo "${diagnostic}"; exit 1; }
 rejecthem "h_0 requires HEM" "DIM 3" inlet outlet "T=400 mdot=0.3" 1e6 "f=0.02" "end_time=0.1" relap7-pipe.msh "h_0(x,y,z)=1.5e6"
+
+checkhemflowing() {
+  echo "Checking flowing-pipe HEM transient: $*"
+  result=$(${feenox} "${dir}/thermal-hydraulics-hem-flowing.fee" "$@" --ts_type=beuler --ts_adapt_type=none) || exit $?
+  printf '%s\n' "${result}" | awk -v change="${expected_change}" '
+    function numeric(x) {return x ~ /^[+-]?([0-9]+[.]?[0-9]*|[.][0-9]+)([eE][+-]?[0-9]+)?$/}
+    {for(i=1;i<=NF;i++) if(!numeric($i)) bad=1}
+    NR==1 {if(NF!=3) bad=1; for(i=1;i<=NF;i++) if($i<0 || $i>1e-7) bad=1}
+    NR==2 {
+      if(NF!=4 || $1<0 || $1>1 || $2<0 || $2>1 || !($4>0)) bad=1
+      if(change>0 && !($2-$1>0.05)) bad=1
+      if(change<0 && !($1-$2>0.05)) bad=1
+      if(change==0 && ($1!=0 || $2!=0)) bad=1
+    }
+    END {exit(bad || NR!=2)}
+  ' || { echo "HEM flowing startup, flux balance or response error: ${result}"; exit 1; }
+}
+for ends in "inlet outlet 1" "outlet inlet (0-1)"; do
+  set -- ${ends}
+  expected_change=1
+  checkhemflowing "$1" "$2" "$3" 2e5 0
+  checkhemflowing "$1" "$2" "$3" 0 1e7
+  checkhemflowing "$1" "$2" "$3" 2e5 0 "h_0(x,y,z)=1.5e6"
+  expected_change=-1
+  checkhemflowing "$1" "$2" "$3" "(0-2e5)" 0
+  checkhemflowing "$1" "$2" "$3" 0 "(0-1e7)"
+  expected_change=0
+  checkhemflowing "$1" "$2" "$3" 1e5 0 unused=0 4e5
+done
 
 for power in 1e6 "(0-1e6)"; do
   echo "Checking HEM backward-Euler time refinement: ${power}"

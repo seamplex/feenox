@@ -107,7 +107,7 @@ The current solver intentionally supports only:
    `q_wall` uses `P_h` (m), defaulting to `4*A/D_h`;
  * the checked property pressure domain documented above.
 
-Flowing or branching HEM transients, heat structures, pumps, configured junctions (including point
+Branching HEM transients, heat structures, pumps, configured junctions (including point
 material junction models), stagnation conditions, wall temperature `T_wall`
 and heat-transfer coefficient `h_wall` are rejected explicitly. There is no
 implicit boiling/condensation heat-transfer correlation or quality boundary
@@ -310,11 +310,11 @@ seeding and default single-phase behavior are unchanged.
 
 ### First transient HEM increment: sealed inventories
 
-Transient HEM currently supports only sealed nonbranching pipes without
+Sealed HEM transients use nonbranching pipes without
 stream-state or pressure boundaries. Endpoint `mdot=0` or `v=0` conditions
 are allowed; absent endpoint flow conditions also imply no external flow.
 The existing prescribed-friction and heat-source restrictions still apply.
-Flowing transients, transient branching and configured components remain
+Transient branching and configured components remain
 explicitly unsupported.
 
 Specify `p_0(x,y,z)` in Pa and either `h_0(x,y,z)` in J/kg or a subcooled
@@ -372,7 +372,40 @@ at a fixed `1e-7` J/kg inversion error had introduced noise into transient
 finite-difference Jacobians, causing inaccurate or rejected fine-step
 subcooled runs. Steady equivalence tests also set explicit nonlinear
 tolerances so their comparisons measure the formulations rather than early
-solver termination. Flowing-pipe transients remain the next increment.
+solver termination.
+
+### Flowing-pipe HEM transients
+
+Nonbranching HEM pipes also support flowing transients with the existing
+endpoint `p`, `h`, subcooled `T`/`rho`, and `mdot`/`v` boundaries, prescribed
+friction and heat sources. With no initial fields, the existing PETSc
+startup solves the steady state at `t=0` before integrating. Explicit
+`p_0`, `h_0`/`T_0` and `mdot_0`/`v_0` fields instead initialize consistent
+inventories, with unspecified fields retaining the boundary-based guess.
+Sealed pipes still need initial fields to avoid requesting an unconstrained
+steady solution. Transient branching, components, stagnation and wall
+temperature models remain explicitly unsupported.
+
+[`thermal-hydraulics-hem-flowing.fee`](../tests/thermal-hydraulics-hem-flowing.fee)
+checks twelve fixed-step backward-Euler cases: positive/negative
+inlet-enthalpy and volumetric-heating steps in both flow directions,
+explicit enthalpy initialization, and subcooled inlet steps. The mixture
+cases require an outlet-quality response greater than 0.05 in the intended
+direction; subcooled cases retain zero phase fractions. Startup state,
+mass conservation and integrated energy conservation are each checked
+within `1e-7` normalized error.
+
+Inventories are summed explicitly from the nodal half-element volumes:
+quadrature of interpolated `rho*h` between nodes is not the solver's
+stored internal energy when both fields vary spatially. The prescribed
+pressure endpoint can accumulate mass in its half-cell, so its external
+outflow is the adjacent signed pipe flow minus the backward-Euler change
+of that half-cell's mass. The boundary-flux integrals include this term:
+`M-M_0 = integral(m_in-m_out) dt` and
+`U-U_0 = integral(m_in*h_in-m_out*h_out+Q) dt`.
+Time-dependent boundary/source functions are evaluated at the integration
+time. These tests verify transient storage and transport, not transient
+branching, critical flow, or time/mesh convergence of an advected front.
 
 ### Thermodynamic property verification
 

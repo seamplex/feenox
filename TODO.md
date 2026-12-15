@@ -66,8 +66,9 @@
        entering conditions, prescribed q and q_wall; forward/reverse
        subcooled equivalence and heated boiling/condensing conservation tests
        in place; ideal steady branching/mixing/splitting supported;
-       sealed nonbranching HEM transients with p_0 and h_0/T_0 supported;
-       configured components and flowing transients remain
+       sealed/flowing nonbranching HEM transients with steady startup or
+       explicit initial fields supported; configured components and
+       transient branching remain
    - `FLUID` to choose light or heavy water or another fluid
    - `TWO_PHASE_MODEL` to choose the formulation
    - implement a homogeneous-equilibrium or homogeneous-mixture model first
@@ -102,7 +103,11 @@
        constant mass, U-U_0=q*A*L*t and crossings at both saturation endpoints;
        fixed-step heat-ramp tests verify first-order time convergence,
        analytic continuum/discrete heat input and subcooled transient
-       equivalence on five time steps; flowing transients remain
+       equivalence on five time steps
+     - flowing nonbranching HEM inlet-enthalpy/heating steps verify steady
+       startup, explicit initial states, outlet response and integrated
+       boundary mass/energy fluxes including pressure-endpoint storage;
+       transport refinement and transient branching remain
    - add benchmark validation as the implementation matures
    - add slip, drift-flux and other advanced closures afterward
  * thermal-hydraulics dump and restart
