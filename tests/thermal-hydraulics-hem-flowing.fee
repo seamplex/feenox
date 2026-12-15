@@ -6,26 +6,34 @@ DEFAULT_ARGUMENT_VALUE 4 2e5
 DEFAULT_ARGUMENT_VALUE 5 0
 DEFAULT_ARGUMENT_VALUE 6 "unused=0"
 DEFAULT_ARGUMENT_VALUE 7 1.5e6
-PROBLEM thermal_hydraulics TWO_PHASE_MODEL HEM MESH relap7-pipe.msh
+DEFAULT_ARGUMENT_VALUE 8 5
+DEFAULT_ARGUMENT_VALUE 9 relap7-pipe.msh
+DEFAULT_ARGUMENT_VALUE 10 0.01
+DEFAULT_ARGUMENT_VALUE 11 1
+PROBLEM thermal_hydraulics TWO_PHASE_MODEL HEM MESH $9
 g_z = 0
 area = 0.001
 flow = 0.1
+cells = $8
+dx = 2/cells
 h_base = $7
-h_stream(time) = h_base+if(time>0.2,$4,0)
-power(time) = if(time>0.2,$5,0)
+# On these aligned fixed-step grids the sample at 0.2 s is pre-step.
+# A midpoint threshold prevents roundoff from moving the jump by one step.
+h_stream(time) = h_base+if(time>0.2+$10/2,$4,0)
+power(time) = if(time>0.2+$10/2,$5,0)
 MATERIAL pipe A=area D_h=0.1 f=0.02 q=power(t)
 BC $1 h=h_stream(t) mdot=flow
 BC $2 p=1e6
 $6
-end_time = 1
-dt = 0.01
+end_time = $11
+dt = $10
 snes_atol = 1e-10
 snes_rtol = 1e-10
 snes_stol = 1e-12
 SOLVE_PROBLEM
 internal_density(s) = rho(s,0,0)*h(s,0,0)-p(s,0,0)
-mass = area*0.4*(0.5*rho(0,0,0)+sum(rho(0.4*i,0,0),i,1,4)+0.5*rho(2,0,0))
-energy = area*0.4*(0.5*internal_density(0)+sum(internal_density(0.4*i),i,1,4)+0.5*internal_density(2))
+mass = area*dx*(0.5*rho(0,0,0)+sum(rho(dx*i,0,0),i,1,cells-1)+0.5*rho(2,0,0))
+energy = area*dx*(0.5*internal_density(0)+sum(internal_density(dx*i),i,1,cells-1)+0.5*internal_density(2))
 inlet_position = if($3>0,0,2)
 outlet_position = 2-inlet_position
 IF in_static
@@ -34,11 +42,11 @@ IF in_static
   previous_rho_out = rho(outlet_position,0,0)
   previous_time = t
   initial_quality = quality(outlet_position,0,0)
-  startup_error = abs(h(outlet_position,0,0)-h_base)/3e6+sum(abs(mdot(0.4*i,0,0)/($3*flow)-1),i,0,5)
+  startup_error = abs(h(outlet_position,0,0)-h_base)/3e6+sum(abs(mdot(dx*i,0,0)/($3*flow)-1),i,0,cells)
 ELSE
   step = t-previous_time
-  # The pressure endpoint owns half of its adjacent 0.4 m segment.
-  outflow = $3*mdot(outlet_position,0,0)-area*0.2*(rho(outlet_position,0,0)-previous_rho_out)/step
+  # The pressure endpoint owns half of its adjacent segment.
+  outflow = $3*mdot(outlet_position,0,0)-area*dx/2*(rho(outlet_position,0,0)-previous_rho_out)/step
   mass_input = mass_input+(flow-outflow)*step
   energy_input = energy_input+(flow*h_stream(t)-outflow*h(outlet_position,0,0)+power(t)*area*2)*step
   mass_error = max(mass_error,abs(mass-initial_mass-mass_input)/initial_mass)

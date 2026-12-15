@@ -543,6 +543,89 @@ for ends in "inlet outlet 1" "outlet inlet (0-1)"; do
   checkhemflowing "$1" "$2" "$3" 1e5 0 unused=0 4e5
 done
 
+checkhemtransport() {
+  cells=$1
+  timestep=$2
+  shift 2
+  result=$(${feenox} "${dir}/thermal-hydraulics-hem-transport.fee" "$@" 0 unused=0 1.5e6 \
+    "${cells}" "${transport_mesh}" "${timestep}" 0.8 --ts_type=beuler --ts_adapt_type=none) || exit $?
+  printf '%s\n' "${result}" | awk '
+    function numeric(x) {return x ~ /^[+-]?([0-9]+[.]?[0-9]*|[.][0-9]+)([eE][+-]?[0-9]+)?$/}
+    {for(i=1;i<=NF;i++) if(!numeric($i)) bad=1}
+    NR==1 {if(NF!=3) bad=1; for(i=1;i<=NF;i++) if($i<0 || $i>1e-7) bad=1}
+    NR==2 {if(NF!=4 || !($1>0 && $1<1 && $2>0 && $2<1 && $4>0)) bad=1}
+    NR==3 {
+      if(NF!=6 || !($1>0.2 && $1<$2 && $2<$3 && $3<0.8) ||
+         $4<=0 || $5<0.97 || $5>1.002 || $6<0 || $6>1e-4) bad=1
+      printf "%.15g %.15g %.15g %.15g\n",$1,$2,$3,$4
+    }
+    END {if(bad || NR!=3) {print "invalid HEM transport response" > "/dev/stderr"; exit 1}}
+  ' || { echo "${result}" >&2; exit 1; }
+}
+transport_mesh=$(mktemp "${TMPDIR:-/tmp}/feenox-hem-transport-XXXXXX.msh") || exit $?
+trap 'rm -f "${transport_mesh}"' EXIT
+trap 'exit 1' HUP INT TERM
+for ends in "inlet outlet 1" "outlet inlet (0-1)"; do
+  for amplitude in 2e3 "(0-2e3)"; do
+    set -- ${ends}
+    echo "Checking HEM transport refinement: ${ends} ${amplitude}"
+    gmsh -v 0 -1 -setnumber N 20 "${dir}/thermal-hydraulics-hem-heated.geo" -o "${transport_mesh}" || exit $?
+    levels=$(
+      for timestep in 0.02 0.01 0.005 0.0025; do
+        arrivals=$(checkhemtransport 20 "${timestep}" "$1" "$2" "$3" "${amplitude}") || exit $?
+        printf '%s %s\n' "${timestep}" "${arrivals}"
+      done
+    ) || exit $?
+    printf '%s\n' "${levels}" | awk '
+      function abs(x) {return x<0 ? -x : x}
+      {if(NF!=5 || abs($1-0.02/2^(NR-1))>1e-12) bad=1; for(j=2;j<=5;j++) v[NR,j]=$j}
+      END {
+        for(j=2;j<=5;j++) {
+          for(i=2;i<=3;i++) {
+            coarse=v[i,j]-v[i-1,j]; fine=v[i+1,j]-v[i,j]
+            ratio=coarse==0 ? 0 : fine/coarse
+            if(ratio<0.35 || ratio>0.7) bad=1
+          }
+          limit=j==3 ? 0.002 : 0.015
+          if(abs(v[4,j]-v[3,j])>limit) bad=1
+        }
+        if(bad || NR!=4) {print "HEM transport time-refinement failure"; exit 1}
+      }
+    ' || exit 1
+    levels=$(
+      for cells in 5 10 20 40; do
+        gmsh -v 0 -1 -setnumber N "${cells}" "${dir}/thermal-hydraulics-hem-heated.geo" -o "${transport_mesh}" || exit $?
+        arrivals=$(checkhemtransport "${cells}" 0.0025 "$1" "$2" "$3" "${amplitude}") || exit $?
+        printf '%s %s\n' "${cells}" "${arrivals}"
+      done
+    ) || exit $?
+    printf '%s\n' "${levels}"
+    printf '%s\n' "${levels}" | awk '
+      function abs(x) {return x<0 ? -x : x}
+      {if(NF!=5 || $1!=5*2^(NR-1)) bad=1; for(j=2;j<=5;j++) v[NR,j]=$j}
+      END {
+        for(j=2;j<=5;j++) {
+          for(i=2;i<=3;i++) {
+            coarse=v[i,j]-v[i-1,j]; fine=v[i+1,j]-v[i,j]
+            ratio=coarse==0 ? 0 : fine/coarse
+            lower=j==3 ? 0.35 : 0.6; upper=j==3 ? 0.7 : 0.9
+            if(ratio<lower || ratio>upper) bad=1
+          }
+        }
+        if(!(v[4,5]<v[3,5] && v[3,5]<v[2,5] && v[2,5]<v[1,5]) ||
+           v[4,5]>0.15 || abs(v[4,3]-v[3,3])>0.003) bad=1
+        x=(1.5e6-762682.84433541063)/(2777119.5376846618-762682.84433541063)
+        rho=1/((1-x)/887.12745167477908+x/5.1453858531826837)
+        residence=0.2+rho*0.001*2/0.1
+        if(abs(v[4,3]-residence)>0.005) bad=1
+        if(bad || NR!=4) {print "HEM transport mesh-refinement or residence-limit failure"; exit 1}
+      }
+    ' || exit 1
+  done
+done
+rm -f "${transport_mesh}"
+trap - EXIT HUP INT TERM
+
 for power in 1e6 "(0-1e6)"; do
   echo "Checking HEM backward-Euler time refinement: ${power}"
   levels=$(

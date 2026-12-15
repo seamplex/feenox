@@ -1,0 +1,23 @@
+INCLUDE thermal-hydraulics-hem-flowing.fee
+# Interpolate outlet step-response crossing times, not nearest time samples.
+response = (h(outlet_position,0,0)-h_base)/$4
+IF in_static
+  previous_response = response
+  response_time = t
+ELSE
+  IF response>0.1&previous_response<0.1
+    arrival_10 = response_time+(t-response_time)*(0.1-previous_response)/(response-previous_response)
+  ENDIF
+  IF response>0.5&previous_response<0.5
+    arrival_50 = response_time+(t-response_time)*(0.5-previous_response)/(response-previous_response)
+  ENDIF
+  IF response>0.9&previous_response<0.9
+    arrival_90 = response_time+(t-response_time)*(0.9-previous_response)/(response-previous_response)
+  ENDIF
+  monotonic_error = max(monotonic_error,previous_response-response)
+  previous_response = response
+  response_time = t
+ENDIF
+IF done
+  PRINT %.15g arrival_10 arrival_50 arrival_90 arrival_90-arrival_10 response monotonic_error
+ENDIF

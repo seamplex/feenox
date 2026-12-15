@@ -405,7 +405,40 @@ of that half-cell's mass. The boundary-flux integrals include this term:
 `U-U_0 = integral(m_in*h_in-m_out*h_out+Q) dt`.
 Time-dependent boundary/source functions are evaluated at the integration
 time. These tests verify transient storage and transport, not transient
-branching, critical flow, or time/mesh convergence of an advected front.
+branching or critical flow.
+
+[`thermal-hydraulics-hem-transport.fee`](../tests/thermal-hydraulics-hem-transport.fee)
+reuses the flowing-pipe conservation checks for small positive/negative
+inlet-enthalpy steps (2000 J/kg) about a 1.5 MJ/kg mixture in both directions.
+The small signal isolates transport from large phase/density changes. All
+32 runs keep startup, mass and energy errors below `1e-7`. The inlet step is
+aligned with the fixed grids: the 0.2 s sample is pre-step and the next
+sample is post-step. A midpoint threshold prevents roundoff from shifting
+this convention by one time step.
+
+Time refinement holds 20 elements fixed and halves the backward-Euler step
+from 0.02 to 0.0025 s. Mesh refinement holds 0.0025 s fixed and doubles the
+element count from 5 to 40. Outlet 10%, 50% and 90% arrival times are
+interpolated between time samples, and the 10--90% width measures front
+spreading. All crossings must occur before 0.8 s; final normalized response
+must lie in `[0.97,1.002]`, with backward response excursions below `1e-4`.
+
+Signed successive time-grid differences must shrink by factors in
+`[0.35,0.7]` for all arrival times and width. The last 50% arrival change is
+limited to 0.002 s; the other changes to 0.015 s. For mesh refinement the
+50% arrival uses the same ratio bounds; the outer arrivals and width use
+`[0.6,0.9]`, reflecting diffusive upwind spreading rather than claiming
+first-order width convergence. Width must decrease on every mesh and
+remain below 0.15 s on the finest mesh; its last 50% arrival change must
+be below 0.003 s.
+
+An independent 1 MPa homogeneous density from the saturation pair gives
+the small-signal plug-flow estimate `0.2+rho*A*L/mdot`. Finest-mesh 50%
+arrival must agree within 0.005 s. These are independent-axis self-convergence
+and limiting-case checks, not an exact nonlinear-front solution or proof
+that spatial diffusion has vanished. Transient branching and large-amplitude
+phase-front refinement remain later increments. Generated meshes are
+temporary and cleaned up by the runner.
 
 ### Thermodynamic property verification
 

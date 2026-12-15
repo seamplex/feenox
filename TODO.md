@@ -107,7 +107,10 @@
      - flowing nonbranching HEM inlet-enthalpy/heating steps verify steady
        startup, explicit initial states, outlet response and integrated
        boundary mass/energy fluxes including pressure-endpoint storage;
-       transport refinement and transient branching remain
+       small-signal transport time/mesh refinement verifies outlet arrival,
+       decreasing front spreading, independent residence-time limit and
+       conservation in both directions; large-amplitude phase-front
+       refinement and transient branching remain
    - add benchmark validation as the implementation matures
    - add slip, drift-flux and other advanced closures afterward
  * thermal-hydraulics dump and restart
