@@ -115,11 +115,12 @@
        small-signal transport time/mesh refinement verifies outlet arrival,
        decreasing front spreading, independent residence-time limit and
        conservation in both directions; large-amplitude steps across both
-       saturation boundaries verify independent nominal-time/mesh
+       saturation boundaries verify independent fixed-time/mesh
        refinement, phase arrivals, narrowing fronts and conservation in
-       both directions, with explicitly bounded Newton timestep cutbacks;
-       strictly fixed-step large-amplitude verification and transient
-       branching remain
+       both directions, with timestep rejection disabled and signed final
+       temporal-difference ratios in [0.35,0.75]; norm-minimizing HEM
+       transient line search resolves tested condensation startup stalls;
+       transient branching remains
    - add benchmark validation as the implementation matures
    - add slip, drift-flux and other advanced closures afterward
  * thermal-hydraulics dump and restart

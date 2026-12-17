@@ -38,6 +38,7 @@ int feenox_problem_parse_time_init_thermal_hydraulics(void) {
   feenox.pde.residual = feenox_problem_residual_thermal_hydraulics;
   feenox.pde.create_jacobian = feenox_problem_create_jacobian_thermal_hydraulics;
   feenox.pde.phi_initial_condition = feenox_problem_initial_condition_thermal_hydraulics;
+  feenox.pde.setup_snes = feenox_problem_setup_snes_thermal_hydraulics;
   feenox.pde.setup_ksp = feenox_problem_setup_ksp_thermal_hydraulics;
   feenox.pde.setup_pc = feenox_problem_setup_pc_thermal_hydraulics;
   feenox.pde.setup_ts = feenox_problem_setup_ts_thermal_hydraulics;

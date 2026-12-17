@@ -442,7 +442,7 @@ cleaned up by the runner.
 [`thermal-hydraulics-hem-phase-front.fee`](../tests/thermal-hydraulics-hem-phase-front.fee)
 extends this coverage to large steps across both saturation boundaries:
 0.75 <-> 0.95 MJ/kg and 2.6 <-> 2.9 MJ/kg, in both flow directions.
-The 64 runs independently halve the nominal backward-Euler timestep from
+The 64 runs independently halve the fixed backward-Euler timestep from
 0.01 to 0.00125 s at 20 elements, and double the mesh from 5 to 40 elements
 at 0.0025 s. Vapor/mixture cases use the existing 2 m pipe; liquid/mixture
 cases use a 0.02 m pipe at the same area and mass flow to bound the much
@@ -457,18 +457,28 @@ regimes, and every response and phase crossing must occur between 0.2 and
 response remains in `[0.97,1.002]`. Large-signal backward excursions are
 bounded by `2e-4`, separately from the stricter small-signal check.
 
-Newton step rejection is limited to two halvings, and measured timestep
-departures may not exceed 75% of the nominal step (within `1e-8`).
-Some condensation startup steps need these cutbacks: this is nominal-step
-refinement with bounded rejection, not strictly fixed-step convergence.
+HEM transients default to PETSc's norm-minimizing `l2` line search, including
+their steady startup solve. Condensation can temporarily reverse a pipe
+flow during Newton iteration: the upwind flux then changes branch, and
+backtracking can stall near zero flow. The `l2` search resolves the tested
+startup failures without changing the residual equations, thermodynamics,
+or conservation tolerances. Explicit line-search settings still override
+this default; steady-only HEM and the default liquid model are unchanged.
+
+These tests disable timestep rejection with `--ts_max_step_rejections=0` and require
+every measured step to agree with the prescribed step within `1e-8`
+relative error. Thus no hidden cutbacks enter the time-refinement results.
 Successive absolute arrival/width changes may initially grow by at most
 a factor of two, but the final change must be below 0.95 times the preceding
 change, allowing 0.0001 s for interpolation effects near small differences.
+Time refinement additionally requires the signed ratio of the last two
+changes to lie in `[0.35,0.75]` for all arrivals and width, without that
+interpolation allowance.
 Final saturation-arrival changes are limited to 0.004 s; 50% arrival changes
 to 0.004 s in time and 0.01 s in mesh refinement. Other changes are limited
 to 0.01 s in time and 0.015 s in mesh refinement. Width must
 decrease at every level and remain below 0.1 s on the finest level.
-No constant-density residence-time limit or formal first-order rate is
+No constant-density residence-time limit or asymptotic first-order rate is
 claimed for these nonlinear fronts. Transient branching and experimental
 two-phase benchmark validation remain later increments.
 
