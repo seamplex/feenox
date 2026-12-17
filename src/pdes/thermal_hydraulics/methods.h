@@ -43,6 +43,7 @@ extern int feenox_problem_solve_post_thermal_hydraulics(void);
 extern int feenox_problem_residual_thermal_hydraulics(double t, Vec phi, Vec phi_dot, Vec r, int *domain_error);
 extern Mat feenox_problem_create_jacobian_thermal_hydraulics(const char *name);
 extern int feenox_problem_initial_condition_thermal_hydraulics(Vec phi, int *given);
+extern int feenox_problem_setup_snes_thermal_hydraulics(SNES snes);
 extern int feenox_problem_setup_ksp_thermal_hydraulics(KSP ksp);
 extern int feenox_problem_setup_pc_thermal_hydraulics(PC pc);
 extern int feenox_problem_setup_ts_thermal_hydraulics(TS ts);

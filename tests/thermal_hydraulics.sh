@@ -631,8 +631,8 @@ checkhemphasefront() {
   timestep=$2
   shift 2
   result=$(${feenox} "${dir}/thermal-hydraulics-hem-phase-front.fee" "$@" 0 unused=0 "${phase_base}" \
-    "${cells}" "${phase_mesh}" "${timestep}" 0.8 "${phase_length}" "${phase_saturation}" \
-    --ts_type=beuler --ts_adapt_type=none --ts_max_step_rejections=2) || exit $?
+    "${cells}" "${phase_mesh}" "${timestep}" 0.8 "${phase_length}" "${phase_saturation}" \|
+    --ts_type=beuler --ts_adapt_type=none --ts_max_step_rejections=0) || exit $?
   printf '%s\n' "${result}" | awk -v base="${phase_base}" -v sat="${phase_saturation}" '
     function numeric(x) {return x ~ /^[+-]?([0-9]+[.]?[0-9]*|[.][0-9]+)([eE][+-]?[0-9]+)?$/}
     {for(i=1;i<=NF;i++) if(!numeric($i)) bad=1}
@@ -654,7 +654,7 @@ checkhemphasefront() {
       t10=$1; t50=$2; t90=$3; width=$4
     }
     NR==4 {
-      if(NF!=3 || !($1>0.2 && $1<0.8 && $2>0 && $2<1) || $3<0 || $3>0.75+1e-8) bad=1
+      if(NF!=3 || !($1>0.2 && $1<0.8 && $2>0 && $2<1) || $3<0 || $3>1e-8) bad=1
       if(($2<0.1 && !($1<t10)) || ($2>0.1 && $2<0.5 && !($1>t10 && $1<t50)) ||
          ($2>0.5 && $2<0.9 && !($1>t50 && $1<t90)) || ($2>0.9 && !($1>t90))) bad=1
       printf "%.15g %.15g %.15g %.15g %.15g\n",t10,t50,t90,width,$1
@@ -700,6 +700,11 @@ for ends in "inlet outlet 1" "outlet inlet (0-1)"; do
           for(j=2;j<=6;j++) {
             coarse=abs(v[2,j]-v[1,j]); middle=abs(v[3,j]-v[2,j]); fine=abs(v[4,j]-v[3,j])
             if(middle>2*coarse+1e-4 || fine>0.95*middle+1e-4) bad=1
+            if(axis=="time") {
+              previous=v[3,j]-v[2,j]; last=v[4,j]-v[3,j]
+              ratio=previous==0 ? 0 : last/previous
+              if(ratio<0.35 || ratio>0.75) bad=1
+            }
             limit=axis=="time" ? 0.01 : 0.015
             if(j==3) limit=axis=="time" ? 0.004 : 0.01
             if(j==6) limit=0.004

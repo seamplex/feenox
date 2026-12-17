@@ -238,6 +238,17 @@ static int thermal_hydraulics_conserved_from_state(PetscScalar *x) {
   return FEENOX_OK;
 }
 
+int feenox_problem_setup_snes_thermal_hydraulics(SNES snes) {
+  if (thermal_hydraulics.hem && feenox_special_var_value(end_time) > 0 && feenox.pde.ls_type == NULL) {
+    // Condensation can reverse a pipe flow during Newton iteration; backtracking
+    // can stall at the upwind kink instead of searching across it.
+    SNESLineSearch ls;
+    petsc_call(SNESGetLineSearch(snes, &ls));
+    petsc_call(SNESLineSearchSetType(ls, SNESLINESEARCHL2));
+  }
+  return FEENOX_OK;
+}
+
 // the system is small and the diagonal has zeros (the mass equations do not
 // depend on the nodal pressure) so we go for a direct solver unless asked otherwise
 int feenox_problem_setup_ksp_thermal_hydraulics(KSP ksp) {
