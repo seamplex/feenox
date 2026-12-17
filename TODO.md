@@ -1,3 +1,8 @@
+# Quick fixes
+
+ * move `thermal_hydrualics.sh` to a subdir in `tests` like MMS
+ * move explanation in `doc/pdes.md` to `doc/thermal_hydraulics.md` (and add others)
+
 # Prioritized roadmap
 
 ## P1---known defects and regression coverage
