@@ -631,7 +631,7 @@ checkhemphasefront() {
   timestep=$2
   shift 2
   result=$(${feenox} "${dir}/thermal-hydraulics-hem-phase-front.fee" "$@" 0 unused=0 "${phase_base}" \
-    "${cells}" "${phase_mesh}" "${timestep}" 0.8 "${phase_length}" "${phase_saturation}" \|
+    "${cells}" "${phase_mesh}" "${timestep}" 0.8 "${phase_length}" "${phase_saturation}" \
     --ts_type=beuler --ts_adapt_type=none --ts_max_step_rejections=0) || exit $?
   printf '%s\n' "${result}" | awk -v base="${phase_base}" -v sat="${phase_saturation}" '
     function numeric(x) {return x ~ /^[+-]?([0-9]+[.]?[0-9]*|[.][0-9]+)([eE][+-]?[0-9]+)?$/}
