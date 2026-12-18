@@ -10,6 +10,10 @@ DEFAULT_ARGUMENT_VALUE 8 "unused=0"
 DEFAULT_ARGUMENT_VALUE 9 "h=stream(t) mdot=flow1"
 DEFAULT_ARGUMENT_VALUE 10 "h=base2 mdot=flow2"
 DEFAULT_ARGUMENT_VALUE 11 "p=1e6"
+DEFAULT_ARGUMENT_VALUE 12 4
+DEFAULT_ARGUMENT_VALUE 13 0.01
+DEFAULT_ARGUMENT_VALUE 14 2
+DEFAULT_ARGUMENT_VALUE 15 0
 PROBLEM thermal_hydraulics TWO_PHASE_MODEL HEM DIM 2 MESH $6
 g_y = 0
 area = 0.001
@@ -19,11 +23,11 @@ flow = flow1+flow2
 direction = 1-2*$1
 base1 = $2
 base2 = $3
-stream(time) = base1+if(time>0.205,$4,0)
-source(time) = if(time>0.205,$5,0)
+stream(time) = base1+if(time>0.2+$13/2,$4,0)
+source(time) = if(time>0.2+$13/2,$5,0)
 branch_length = sqrt(1.25)
-branch_dx = branch_length/4
-main_dx = 0.25
+branch_dx = branch_length/$12
+main_dx = 1/$12
 junction_volume = area*(branch_dx+main_dx/2)
 MATERIAL branch A=area D_h=0.1 f=0.02 q=source(t)
 MATERIAL main A=area D_h=0.1 f=0.02 q=source(t)
@@ -31,25 +35,25 @@ BC in1 $9
 BC in2 $10
 BC out $11
 $8
-end_time = 2
-dt = 0.01
+end_time = $14
+dt = $13
 snes_atol = 1e-10
 snes_rtol = 1e-10
 snes_stol = 1e-12
 SOLVE_PROBLEM
 
 u_density(x,y) = rho(x,y)*h(x,y)-p(x,y)
-mass = area*branch_dx*(rho(0,0)/2+sum(rho(i/4,i/8),i,1,3)+rho(1,0.5)/2)
-mass = mass+area*branch_dx*(rho(0,1)/2+sum(rho(i/4,1-i/8),i,1,3)+rho(1,0.5)/2)
-mass = mass+area*main_dx*(rho(1,0.5)/2+sum(rho(1+i/4,0.5),i,1,7)+rho(3,0.5)/2)
-energy = area*branch_dx*(u_density(0,0)/2+sum(u_density(i/4,i/8),i,1,3)+u_density(1,0.5)/2)
-energy = energy+area*branch_dx*(u_density(0,1)/2+sum(u_density(i/4,1-i/8),i,1,3)+u_density(1,0.5)/2)
-energy = energy+area*main_dx*(u_density(1,0.5)/2+sum(u_density(1+i/4,0.5),i,1,7)+u_density(3,0.5)/2)
+mass = area*branch_dx*(rho(0,0)/2+sum(rho(i/$12,i/(2*$12)),i,1,$12-1)+rho(1,0.5)/2)
+mass = mass+area*branch_dx*(rho(0,1)/2+sum(rho(i/$12,1-i/(2*$12)),i,1,$12-1)+rho(1,0.5)/2)
+mass = mass+area*main_dx*(rho(1,0.5)/2+sum(rho(1+i/$12,0.5),i,1,2*$12-1)+rho(3,0.5)/2)
+energy = area*branch_dx*(u_density(0,0)/2+sum(u_density(i/$12,i/(2*$12)),i,1,$12-1)+u_density(1,0.5)/2)
+energy = energy+area*branch_dx*(u_density(0,1)/2+sum(u_density(i/$12,1-i/(2*$12)),i,1,$12-1)+u_density(1,0.5)/2)
+energy = energy+area*main_dx*(u_density(1,0.5)/2+sum(u_density(1+i/$12,0.5),i,1,2*$12-1)+u_density(3,0.5)/2)
 
 # Recover adjacent segment flows from nodal averages, starting at each endpoint.
-join_flow1 = $7*(2*mdot(0.75,0.375)-2*mdot(0.5,0.25)+2*mdot(0.25,0.125)-mdot(0,0))
-join_flow2 = 2*mdot(0.75,0.625)-2*mdot(0.5,0.75)+2*mdot(0.25,0.875)-mdot(0,1)
-join_flow_main = $7*(2*sum((-1)^(i-1)*mdot(1+i/4,0.5),i,1,7)-mdot(3,0.5))
+join_flow1 = $7*(2*sum((-1)^($12-1-i)*mdot(i/$12,i/(2*$12)),i,1,$12-1)+(-1)^($12-1)*mdot(0,0))
+join_flow2 = 2*sum((-1)^($12-1-i)*mdot(i/$12,1-i/(2*$12)),i,1,$12-1)+(-1)^($12-1)*mdot(0,1)
+join_flow_main = $7*(2*sum((-1)^(i-1)*mdot(1+i/$12,0.5),i,1,2*$12-1)-mdot(3,0.5))
 junction_mass = junction_volume*rho(1,0.5)
 junction_energy = junction_volume*u_density(1,0.5)
 IF in_static
@@ -66,7 +70,7 @@ IF in_static
   startup_error = startup_error+abs(join_flow1/flow1-direction)+abs(join_flow2/flow2-direction)+abs(join_flow_main/flow-direction)
 ELSE
   step = t-previous_time
-  grid_error = max(grid_error,abs(step/0.01-1))
+  grid_error = max(grid_error,abs(step/$13-1))
   # Positive external flow enters the domain, including pressure-endpoint storage.
   external_main = area*main_dx/2*(rho(3,0.5)-previous_rho_out)/step-$7*mdot(3,0.5)
   mass_input = mass_input+(direction*flow+external_main)*step
@@ -78,10 +82,10 @@ ELSE
   energy_error = max(energy_error,abs(energy-initial_energy-energy_input)/(initial_mass*3e6))
   junction_mass_input = junction_mass_input+(join_flow1+join_flow2-join_flow_main)*step
   junction_heat = source(t)*junction_volume
-  junction_heat = junction_heat+join_flow1*if(join_flow1>0,h(0.75,0.375),h(1,0.5))
-  junction_heat = junction_heat+join_flow2*if(join_flow2>0,h(0.75,0.625),h(1,0.5))
-  junction_heat = junction_heat-join_flow_main*if(join_flow_main>0,h(1,0.5),h(1.25,0.5))
-  junction_heat = junction_heat+1e-10*(h(0.75,0.375)+h(0.75,0.625)+h(1.25,0.5)-3*h(1,0.5))
+  junction_heat = junction_heat+join_flow1*if(join_flow1>0,h(1-1/$12,0.5-1/(2*$12)),h(1,0.5))
+  junction_heat = junction_heat+join_flow2*if(join_flow2>0,h(1-1/$12,0.5+1/(2*$12)),h(1,0.5))
+  junction_heat = junction_heat-join_flow_main*if(join_flow_main>0,h(1,0.5),h(1+1/$12,0.5))
+  junction_heat = junction_heat+1e-10*(h(1-1/$12,0.5-1/(2*$12))+h(1-1/$12,0.5+1/(2*$12))+h(1+1/$12,0.5)-3*h(1,0.5))
   junction_energy_input = junction_energy_input+junction_heat*step
   junction_mass_error = max(junction_mass_error,abs(junction_mass-initial_junction_mass-junction_mass_input)/initial_junction_mass)
   junction_energy_error = max(junction_energy_error,abs(junction_energy-initial_junction_energy-junction_energy_input)/(initial_junction_mass*3e6))
@@ -92,4 +96,9 @@ ENDIF
 IF done
   PRINT %.12g startup_error mass_error energy_error junction_mass_error junction_energy_error grid_error
   PRINT %.12g h(1,0.5)-initial_junction_h storage_change initial_quality quality(1,0.5) quality(0,0) quality(0,1) quality(3,0.5)
+ENDIF
+IF $15>0
+  IF abs(t/$15-floor(t/$15+0.5))<1e-8
+    PRINT %.12g t h(1,0.5) h(0,0) h(0,1) h(3,0.5)
+  ENDIF
 ENDIF

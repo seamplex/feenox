@@ -282,27 +282,46 @@ done
 rm -f "${branching_mesh}"
 trap - EXIT HUP INT TERM
 
+checkhemteeoutput() {
+  awk -v change="${expected_change}" -v initial="${initial_phase}" -v final="${final_phase}" \
+    -v sample="${tee_sample_interval:-0}" -v endtime="${tee_refinement_end:-0}" '
+    function abs(x) {return x<0 ? -x : x}
+    function numeric(x) {return x ~ /^[+-]?([0-9]+[.]?[0-9]*|[.][0-9]+)([eE][+-]?[0-9]+)?$/}
+    function phase(x,expected) {return expected==2 ? x>0 && x<1 : x==expected}
+    {for(i=1;i<=NF;i++) if(!numeric($i)) bad=1}
+    NF==6 {
+      balances++
+      for(i=1;i<=5;i++) if($i<0 || $i>1e-7) bad=1
+      if($6<0 || $6>1e-8) bad=1
+      next
+    }
+    NF==7 {
+      responses++
+      if(!(change*$1>1000) || !($2>1e-4) ||
+         !phase($3,initial) || !phase($4,final)) bad=1
+      for(i=3;i<=7;i++) if($i<0 || $i>1) bad=1
+      if(sample>0) for(i=3;i<=7;i++) if(!phase($i,2)) bad=1
+      next
+    }
+    NF==5 && sample>0 {
+      if(abs($1-samples*sample)>1e-9) bad=1
+      samples++
+      print
+      next
+    }
+    {bad=1}
+    END {
+      if(sample>0 && abs((samples-1)*sample-endtime)>1e-9) bad=1
+      exit(bad || balances!=1 || responses!=1)
+    }
+  '
+}
 checkhemteetransient() {
   echo "Checking transient ideal HEM tee: $*"
   result=$(${feenox} "${dir}/thermal-hydraulics-hem-tee-transient.fee" "$@" \
     --ts_type=beuler --ts_adapt_type=none --ts_max_step_rejections=0) || exit $?
-  printf '%s\n' "${result}" | awk -v change="${expected_change}" \
-    -v initial="${initial_phase}" -v final="${final_phase}" '
-    function numeric(x) {return x ~ /^[+-]?([0-9]+[.]?[0-9]*|[.][0-9]+)([eE][+-]?[0-9]+)?$/}
-    function phase(x,expected) {return expected==2 ? x>0 && x<1 : x==expected}
-    {for(i=1;i<=NF;i++) if(!numeric($i)) bad=1}
-    NR==1 {
-      if(NF!=6) bad=1
-      for(i=1;i<=5;i++) if($i<0 || $i>1e-7) bad=1
-      if($6<0 || $6>1e-8) bad=1
-    }
-    NR==2 {
-      if(NF!=7 || !(change*$1>1000) || !($2>1e-4) ||
-         !phase($3,initial) || !phase($4,final)) bad=1
-      for(i=3;i<=7;i++) if($i<0 || $i>1) bad=1
-    }
-    END {exit(bad || NR!=2)}
-  ' || { echo "HEM tee startup, storage, conservation or phase error: ${result}"; exit 1; }
+  printf '%s\n' "${result}" | checkhemteeoutput \
+    || { echo "HEM tee startup, storage, conservation or phase error: ${result}"; exit 1; }
 }
 tee_mesh=$(mktemp "${TMPDIR:-/tmp}/feenox-hem-tee-XXXXXX.msh") || exit $?
 trap 'rm -f "${tee_mesh}"' EXIT
@@ -359,6 +378,93 @@ for declaration in "BC connection h=1.5e6" "MATERIAL connection K=1"; do
   fi
   printf '%s\n' "${diagnostic}" | grep -q "without junction or stagnation" || { echo "${diagnostic}"; exit 1; }
 done
+rm -f "${tee_mesh}"
+trap - EXIT HUP INT TERM
+
+tee_mesh=$(mktemp "${TMPDIR:-/tmp}/feenox-hem-tee-refinement-XXXXXX.msh") || exit $?
+trap 'rm -f "${tee_mesh}"' EXIT
+trap 'exit 1' HUP INT TERM
+tee_sample_interval=0.02
+tee_refinement_end=0.8
+initial_phase=2
+final_phase=2
+for configuration in "0 1 0" "1 (0-1) 1"; do
+  set -- ${configuration}
+  tee_mode=$1
+  tee_orientation=$2
+  reversed=$3
+  if [ "${tee_mode}" = 0 ]; then
+    bc1="h=stream(t) mdot=flow1"
+    bc2="h=base2 mdot=flow2"
+    bcout="p=1e6"
+  else
+    bc1="mdot=(0-flow1)"
+    bc2="mdot=(0-flow2)"
+    bcout="p=1e6 h=stream(t)"
+  fi
+  for perturbation in "2e5 0 1" "(0-2e5) 0 -1" "0 1e7 1" "0 (0-1e7) -1"; do
+    set -- ${perturbation}
+    tee_jump=$1
+    tee_heat=$2
+    expected_change=$3
+    for axis in time mesh; do
+      echo "Checking HEM tee ${axis} refinement: ${configuration} ${perturbation}"
+      histories=$(
+        for level in 1 2 3 4; do
+          if [ "${axis}" = time ]; then
+            cells=16
+            timestep=$(awk -v n="${level}" 'BEGIN {print 0.02/2^(n-1)}')
+          else
+            cells=$(awk -v n="${level}" 'BEGIN {print 2^(n+1)}')
+            timestep=0.0025
+          fi
+          gmsh -v 0 -1 -setnumber N "${cells}" -setnumber Orientation "${reversed}" \
+            "${dir}/thermal-hydraulics-hem-branching.geo" -o "${tee_mesh}" || exit $?
+          result=$(${feenox} "${dir}/thermal-hydraulics-hem-tee-transient.fee" \
+            "${tee_mode}" 1.5e6 1.5e6 "${tee_jump}" "${tee_heat}" "${tee_mesh}" \
+            "${tee_orientation}" unused=0 "${bc1}" "${bc2}" "${bcout}" \
+            "${cells}" "${timestep}" "${tee_refinement_end}" "${tee_sample_interval}" \
+            --ts_type=beuler --ts_adapt_type=none --ts_max_step_rejections=0) || exit $?
+          history=$(printf '%s\n' "${result}" | checkhemteeoutput) \
+            || { echo "HEM tee-refinement balance or response error: ${result}" >&2; exit 1; }
+          printf '%s\n' "${history}" | awk -v level="${level}" '{print level, $0}'
+        done
+      ) || exit $?
+      printf '%s\n' "${histories}" | awk -v axis="${axis}" -v mode="${tee_mode}" \
+        -v change="${expected_change}" '
+        function abs(x) {return x<0 ? -x : x}
+        {
+          level=$1
+          if(NF!=6 || level<1 || level>4) bad=1
+          k=count[level]++
+          if(abs($2-0.02*k)>1e-9) bad=1
+          for(j=3;j<=6;j++) v[level,k,j]=$j
+        }
+        END {
+          for(i=1;i<=4;i++) if(count[i]!=41) bad=1
+          for(j=3;j<=6;j++) if(j==3 || (mode==0 && j==6) || (mode==1 && (j==4 || j==5))) {
+            for(i=1;i<=3;i++) {
+              error[i]=0
+              for(k=0;k<41;k++)
+                error[i]+=abs(v[i+1,k,j]-v[i,k,j])*(k==0 || k==40 ? 0.5 : 1)
+              error[i]/=40
+            }
+            for(i=1;i<=2;i++) {
+              ratio=error[i]==0 ? 0 : error[i+1]/error[i]
+              if(ratio<0.35 || ratio>0.8) bad=1
+              printf "  enthalpy %d: correction ratio %.6g\n",j-2,ratio
+            }
+            if(error[3]>(axis=="time" ? 1500 : 2500) ||
+               abs(v[4,40,j]-v[3,40,j])>(axis=="time" ? 100 : 1500)) bad=1
+            for(i=1;i<=4;i++) if(change*(v[i,40,j]-v[i,0,j])<=1000) bad=1
+          }
+          if(bad) {print "HEM tee " axis "-refinement failure"; exit 1}
+        }
+      ' || exit 1
+    done
+  done
+done
+tee_sample_interval=0
 rm -f "${tee_mesh}"
 trap - EXIT HUP INT TERM
 

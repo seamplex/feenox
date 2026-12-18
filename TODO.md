@@ -74,8 +74,8 @@
        sealed/flowing HEM transients with ideal shared-node mixing/splitting,
        steady startup or explicit initial fields supported; transient tees
        and pressure-driven parallel split/rejoin networks verified;
-       mixture parallel-network time/mesh refinement in place; configured
-       components, tee/phase-front refinement and independent validation remain
+       mixture tee/parallel-network time/mesh refinement in place; configured
+       components, network phase-front refinement and independent validation remain
    - `FLUID` to choose light or heavy water or another fluid
    - `TWO_PHASE_MODEL` to choose the formulation
    - implement a homogeneous-equilibrium or homogeneous-mixture model first
@@ -126,7 +126,10 @@
      - transient ideal tee mixing/splitting verifies steady startup, nodal
        junction storage, whole-network and local mass/energy flux balances,
        enthalpy/heating/cooling steps and both saturation crossings in both
-       element orientations; tee time/mesh refinement remains
+       element orientations; independent time/mesh refinement of mixture
+       enthalpy-step and heating/cooling responses verifies sampled connection
+       and outgoing enthalpy histories, shrinking successive-grid differences
+       and bounded final-time corrections while retaining all storage checks
      - transient pressure-driven parallel split/rejoin verifies solved flow
        redistribution under pressure, enthalpy, heat-source and resistance
        steps, whole-network and both junction inventories, segment inertia
@@ -136,7 +139,7 @@
        and branch flows, branch fraction and mixed enthalpy at a common
        transient time on independent grids, with shrinking signed
        corrections and all storage/momentum checks retained;
-       tee and phase-crossing network refinement and benchmark validation remain
+       phase-crossing network refinement and benchmark validation remain
    - add benchmark validation as the implementation matures
    - add slip, drift-flux and other advanced closures afterward
  * thermal-hydraulics dump and restart

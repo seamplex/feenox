@@ -524,8 +524,52 @@ steps must match 0.01 s within `1e-8` relative error.
 
 This fixture verifies transient junction storage and ideal mixing/splitting.
 Parallel-branch flow distribution is checked separately below. Phase
-separation, junction-loss closures, time/mesh convergence at tees and
-experimental two-phase validation are not covered.
+separation, junction-loss closures and experimental two-phase validation
+are not covered.
+
+### Transient tee time and mesh refinement
+
+The tee fixture also accepts the number of cells per branch, timestep, end
+time and optional history-sampling interval as arguments 12 through 15.
+Defaults remain four cells per branch, 0.01 s, 2 s and no history output.
+The mesh generator's optional `N` sets each branch to `N` elements and the
+main pipe to `2*N`. Inventories, connection half-volumes, adjacent-node
+enthalpies and endpoint-to-junction flow reconstruction follow that grid.
+The inlet/source jump uses `0.2+dt/2`, retaining the pre-step sample at 0.2 s.
+
+Sixty-four additional runs independently refine mixing and splitting
+responses starting at 1.5 MJ/kg. Each applies either a positive/negative
+0.2 MJ/kg entering-enthalpy step or uniform heating/cooling of
+`+/-1e7` W/m3. Mixing uses normal elements; splitting reverses the
+first branch and main-pipe elements. The original 30 cases cover both
+element orientations for each mode.
+
+Time refinement fixes `N=16` and halves backward-Euler timesteps through
+0.02, 0.01, 0.005 and 0.0025 s. Mesh refinement fixes 0.0025 s and doubles
+`N` through 4, 8, 16 and 32. Each run samples enthalpy at the connection
+and all endpoints every 0.02 s from 0 to 0.8 s, giving 41 common samples.
+The convergence checks compare connection enthalpy and the physical
+outgoing enthalpies: the main endpoint for mixing, both branch endpoints
+for splitting.
+
+Passing step fronts can produce misleading or cancelling corrections
+at a single observation time. Instead, the tests compare successive-grid
+enthalpy histories using the trapezoidally time-averaged absolute difference
+on the common samples. Both successive ratios of those differences must
+lie in `[0.35,0.8]`; zero coarse differences are not accepted as convergence.
+The last correction must be below 1500 J/kg on the time axis and 2500 J/kg
+on the mesh axis. Final-time enthalpy corrections are independently bounded
+by 100 and 1500 J/kg, respectively. Every compared history must end with
+an enthalpy change exceeding 1000 J/kg in the intended direction.
+
+Every grid retains the startup, whole-network and local junction mass/energy
+checks at `1e-7`, actual-step checks at `1e-8`, and a junction-mass excursion
+above `1e-4`. Timestep rejection is disabled. Initial and final connection
+and endpoint states remain mixtures. This verifies sampled-history
+self-convergence on independent axes, not a universal pointwise order
+for discontinuous fronts or convergence to an experimental solution.
+Phase-crossing network refinement and independent benchmark validation
+remain separate increments.
 
 ### Transient HEM parallel split/rejoin
 
@@ -634,8 +678,8 @@ mixed-enthalpy response, nonzero junction storage and segment inertia.
 The observed ratios are consistent with first-order convergence for these
 smooth-in-phase mixture responses. They do not prove an asymptotic rate
 for arbitrary two-phase networks or remove the finite error on the other,
-fixed axis. Independent tee refinement, phase-crossing network refinement,
-and experimental benchmark validation remain future increments.
+fixed axis. Phase-crossing network refinement and experimental benchmark
+validation remain future increments.
 
 ### Thermodynamic property verification
 
