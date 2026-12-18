@@ -270,17 +270,96 @@ for orientation in 0 1; do
     done
   done
 done
-for declaration in "BC connection h=1.5e6" "MATERIAL connection K=1" "end_time=0.1"; do
+for declaration in "BC connection h=1.5e6" "MATERIAL connection K=1"; do
   if diagnostic=$(${feenox} "${dir}/thermal-hydraulics-hem-branching.fee" 0 4e5 3e6 0 \
       "${branching_mesh}" "${sign}" "${sign}" "${declaration}" 2>&1); then
     echo "expected rejection of HEM non-ideal connection: ${declaration}"
     exit 1
   fi
   expected="without junction or stagnation"
-  if [ "${declaration}" = "end_time=0.1" ]; then expected="nonbranching pipes"; fi
   printf '%s\n' "${diagnostic}" | grep -q "${expected}" || { echo "${diagnostic}"; exit 1; }
 done
 rm -f "${branching_mesh}"
+trap - EXIT HUP INT TERM
+
+checkhemteetransient() {
+  echo "Checking transient ideal HEM tee: $*"
+  result=$(${feenox} "${dir}/thermal-hydraulics-hem-tee-transient.fee" "$@" \
+    --ts_type=beuler --ts_adapt_type=none --ts_max_step_rejections=0) || exit $?
+  printf '%s\n' "${result}" | awk -v change="${expected_change}" \
+    -v initial="${initial_phase}" -v final="${final_phase}" '
+    function numeric(x) {return x ~ /^[+-]?([0-9]+[.]?[0-9]*|[.][0-9]+)([eE][+-]?[0-9]+)?$/}
+    function phase(x,expected) {return expected==2 ? x>0 && x<1 : x==expected}
+    {for(i=1;i<=NF;i++) if(!numeric($i)) bad=1}
+    NR==1 {
+      if(NF!=6) bad=1
+      for(i=1;i<=5;i++) if($i<0 || $i>1e-7) bad=1
+      if($6<0 || $6>1e-8) bad=1
+    }
+    NR==2 {
+      if(NF!=7 || !(change*$1>1000) || !($2>1e-4) ||
+         !phase($3,initial) || !phase($4,final)) bad=1
+      for(i=3;i<=7;i++) if($i<0 || $i>1) bad=1
+    }
+    END {exit(bad || NR!=2)}
+  ' || { echo "HEM tee startup, storage, conservation or phase error: ${result}"; exit 1; }
+}
+tee_mesh=$(mktemp "${TMPDIR:-/tmp}/feenox-hem-tee-XXXXXX.msh") || exit $?
+trap 'rm -f "${tee_mesh}"' EXIT
+trap 'exit 1' HUP INT TERM
+for orientation in 0 1; do
+  gmsh -v 0 -1 -setnumber Orientation "${orientation}" "${dir}/thermal-hydraulics-hem-branching.geo" -o "${tee_mesh}" || exit $?
+  sign=1
+  if [ "${orientation}" = 1 ]; then sign="(0-1)"; fi
+  for mode in 0 1; do
+    for perturbation in "2e5 0 1" "(0-2e5) 0 -1" "0 1e7 1" "0 (0-1e7) -1"; do
+      set -- ${perturbation}
+      expected_change=$3
+      initial_phase=2
+      final_phase=2
+      if [ "${mode}" = 0 ]; then
+        checkhemteetransient 0 1.5e6 1.5e6 "$1" "$2" "${tee_mesh}" "${sign}"
+      else
+        checkhemteetransient 1 1.5e6 1.5e6 "$1" "$2" "${tee_mesh}" "${sign}" unused=0 \
+          "mdot=(0-flow1)" "mdot=(0-flow2)" "p=1e6 h=stream(t)"
+      fi
+    done
+  done
+  expected_change=1
+  initial_phase=2
+  final_phase=2
+  checkhemteetransient 0 1.1e6 2.3e6 2e5 0 "${tee_mesh}" "${sign}"
+  initial_phase=0
+  final_phase=0
+  checkhemteetransient 0 4e5 6e5 0 1e7 "${tee_mesh}" "${sign}"
+  final_phase=2
+  checkhemteetransient 0 7.5e5 7.5e5 0 1e7 "${tee_mesh}" "${sign}"
+  expected_change=-1
+  initial_phase=2
+  final_phase=0
+  checkhemteetransient 0 8e5 8e5 0 "(0-1e7)" "${tee_mesh}" "${sign}"
+  initial_phase=1
+  final_phase=1
+  checkhemteetransient 0 3e6 3.2e6 0 "(0-1e7)" "${tee_mesh}" "${sign}"
+  initial_phase=1
+  final_phase=2
+  checkhemteetransient 1 2.9e6 2.9e6 "(0-3e5)" 0 "${tee_mesh}" "${sign}" unused=0 \
+    "mdot=(0-flow1)" "mdot=(0-flow2)" "p=1e6 h=stream(t)"
+  expected_change=1
+  initial_phase=2
+  final_phase=1
+  checkhemteetransient 1 2.6e6 2.6e6 3e5 0 "${tee_mesh}" "${sign}" unused=0 \
+    "mdot=(0-flow1)" "mdot=(0-flow2)" "p=1e6 h=stream(t)"
+done
+for declaration in "BC connection h=1.5e6" "MATERIAL connection K=1"; do
+  if diagnostic=$(${feenox} "${dir}/thermal-hydraulics-hem-tee-transient.fee" 0 1.5e6 1.5e6 2e5 0 \
+      "${tee_mesh}" "${sign}" "${declaration}" 2>&1); then
+    echo "expected rejection of transient HEM non-ideal connection: ${declaration}"
+    exit 1
+  fi
+  printf '%s\n' "${diagnostic}" | grep -q "without junction or stagnation" || { echo "${diagnostic}"; exit 1; }
+done
+rm -f "${tee_mesh}"
 trap - EXIT HUP INT TERM
 
 checkhemparallel() {

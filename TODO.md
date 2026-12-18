@@ -71,9 +71,10 @@
        entering conditions, prescribed q and q_wall; forward/reverse
        subcooled equivalence and heated boiling/condensing conservation tests
        in place; ideal steady branching/mixing/splitting supported;
-       sealed/flowing nonbranching HEM transients with steady startup or
-       explicit initial fields supported; configured components and
-       transient branching remain
+       sealed/flowing HEM transients with ideal shared-node mixing/splitting,
+       steady startup or explicit initial fields supported; transient tees
+       verified; configured components and transient parallel-network
+       verification remain
    - `FLUID` to choose light or heavy water or another fluid
    - `TWO_PHASE_MODEL` to choose the formulation
    - implement a homogeneous-equilibrium or homogeneous-mixture model first
@@ -120,7 +121,12 @@
        both directions, with timestep rejection disabled and signed final
        temporal-difference ratios in [0.35,0.75]; norm-minimizing HEM
        transient line search resolves tested condensation startup stalls;
-       transient branching remains
+       transient parallel-network verification remains
+     - transient ideal tee mixing/splitting verifies steady startup, nodal
+       junction storage, whole-network and local mass/energy flux balances,
+       enthalpy/heating/cooling steps and both saturation crossings in both
+       element orientations; transient parallel split/rejoin flow
+       distribution, tee time/mesh refinement and benchmark validation remain
    - add benchmark validation as the implementation matures
    - add slip, drift-flux and other advanced closures afterward
  * thermal-hydraulics dump and restart

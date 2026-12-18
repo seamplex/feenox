@@ -95,7 +95,7 @@ outputs and solver behavior are unchanged.
 
 The current solver intentionally supports only:
 
- * steady pipes with ideal branching, mixing and splitting connections,
+ * steady or transient pipes with ideal branching, mixing and splitting connections,
    without configured point components;
  * a finite positive prescribed Darcy factor `f` on every element, avoiding
    an implicit choice of mixture viscosity or two-phase friction correlation;
@@ -107,7 +107,7 @@ The current solver intentionally supports only:
    `q_wall` uses `P_h` (m), defaulting to `4*A/D_h`;
  * the checked property pressure domain documented above.
 
-Branching HEM transients, heat structures, pumps, configured junctions (including point
+Heat structures, pumps, configured junctions (including point
 material junction models), stagnation conditions, wall temperature `T_wall`
 and heat-transfer coefficient `h_wall` are rejected explicitly. There is no
 implicit boiling/condensation heat-transfer correlation or quality boundary
@@ -310,12 +310,12 @@ seeding and default single-phase behavior are unchanged.
 
 ### First transient HEM increment: sealed inventories
 
-Sealed HEM transients use nonbranching pipes without
+The sealed-inventory checks use nonbranching HEM pipes without
 stream-state or pressure boundaries. Endpoint `mdot=0` or `v=0` conditions
 are allowed; absent endpoint flow conditions also imply no external flow.
 The existing prescribed-friction and heat-source restrictions still apply.
-Transient branching and configured components remain
-explicitly unsupported.
+Configured components remain explicitly unsupported; ideal transient tees
+are covered separately below.
 
 Specify `p_0(x,y,z)` in Pa and either `h_0(x,y,z)` in J/kg or a subcooled
 `T_0(x,y,z)` in K. The function argument count follows the problem's embedding
@@ -383,8 +383,9 @@ startup solves the steady state at `t=0` before integrating. Explicit
 `p_0`, `h_0`/`T_0` and `mdot_0`/`v_0` fields instead initialize consistent
 inventories, with unspecified fields retaining the boundary-based guess.
 Sealed pipes still need initial fields to avoid requesting an unconstrained
-steady solution. Transient branching, components, stagnation and wall
-temperature models remain explicitly unsupported.
+steady solution. Ideal shared-node branching also supports transient storage
+as described below; components, stagnation and wall temperature models remain
+explicitly unsupported.
 
 [`thermal-hydraulics-hem-flowing.fee`](../tests/thermal-hydraulics-hem-flowing.fee)
 checks twelve fixed-step backward-Euler cases: positive/negative
@@ -405,7 +406,7 @@ of that half-cell's mass. The boundary-flux integrals include this term:
 `U-U_0 = integral(m_in*h_in-m_out*h_out+Q) dt`.
 Time-dependent boundary/source functions are evaluated at the integration
 time. These tests verify transient storage and transport, not transient
-branching or critical flow.
+tees or critical flow.
 
 [`thermal-hydraulics-hem-transport.fee`](../tests/thermal-hydraulics-hem-transport.fee)
 reuses the flowing-pipe conservation checks for small positive/negative
@@ -479,8 +480,51 @@ to 0.004 s in time and 0.01 s in mesh refinement. Other changes are limited
 to 0.01 s in time and 0.015 s in mesh refinement. Width must
 decrease at every level and remain below 0.1 s on the finest level.
 No constant-density residence-time limit or asymptotic first-order rate is
-claimed for these nonlinear fronts. Transient branching and experimental
-two-phase benchmark validation remain later increments.
+claimed for these nonlinear fronts. Transient parallel-network verification
+and experimental two-phase benchmark validation remain later increments.
+
+### Transient ideal HEM tees
+
+Ideal shared-node mixing and splitting use the same transient balances as
+plain pipes. The nonbranching restriction is removed; no additional junction
+component, pressure loss, or instantaneous algebraic mixing rule is introduced.
+The connection owns half the volume of each incident element, with
+`M_j=V_j*rho_j` and `U_j=V_j*(rho_j*h_j-p_j)`. Its mass and energy can
+accumulate while all outgoing streams carry its evolving equilibrium enthalpy.
+Configured junction models and boundary conditions on the connection itself
+remain rejected.
+
+[`thermal-hydraulics-hem-tee-transient.fee`](../tests/thermal-hydraulics-hem-tee-transient.fee)
+checks 30 fixed-step backward-Euler runs, starting from solved steady states.
+Cases cover mixing and splitting, positive/negative inlet-enthalpy and
+volumetric-power steps, unequal mixture streams, liquid and vapor regimes,
+and transitions across both saturation boundaries. Every case is repeated
+with reversed branch/main element orientation. The timestep is 0.01 s over
+2 s; the 0.2 s sample is pre-step, using the same midpoint convention as the
+flowing-pipe tests.
+
+Whole-network inventories sum the nodal half-element volumes along each of
+the three legs. Boundary fluxes include storage at the prescribed-pressure
+endpoint. If that boundary temporarily supplies fluid during a mixing run
+without a prescribed entering enthalpy, the flux carries its local nodal
+enthalpy, matching the existing pressure-boundary semantics; splitting runs
+prescribe the entering main-stream enthalpy explicitly.
+
+The fixture independently checks the connection's integrated mass and energy
+balances, reconstructing adjacent segment flows from nodal `mdot` averages
+starting at the three endpoints. Its energy flux includes upwind enthalpy,
+local heating and the existing small flow regularization. Junction errors
+are normalized by the initial junction mass and by that mass times 3 MJ/kg;
+network errors use the corresponding whole-network references.
+All startup and conservation errors must remain below `1e-7`. Every run
+requires a junction-enthalpy change greater than 1000 J/kg in the intended
+direction, relative junction-mass change above `1e-4`, and the intended
+initial/final junction phase. Timestep rejection is disabled and actual
+steps must match 0.01 s within `1e-8` relative error.
+
+This verifies transient junction storage and ideal mixing/splitting, not
+transient parallel-branch flow distribution, phase separation, junction-loss
+closures, time/mesh convergence at tees, or experimental two-phase validation.
 
 ### Thermodynamic property verification
 

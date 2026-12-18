@@ -151,15 +151,6 @@ static int thermal_hydraulics_liquid_state(double p, double T, th_state_t *state
 }
 
 static int thermal_hydraulics_hem_scope(void) {
-  if (feenox_special_var_value(end_time) != 0) {
-    for (size_t j = 0; j < thermal_hydraulics.n_nodes; j++) {
-      th_node_t *node = &thermal_hydraulics.nodes[j];
-      if (node->n_pipes > 2) {
-        feenox_push_error_message("transient HEM currently supports only nonbranching pipes");
-        return FEENOX_ERROR;
-      }
-    }
-  }
   for (size_t j = 0; j < thermal_hydraulics.n_nodes; j++) {
     th_node_t *node = &thermal_hydraulics.nodes[j];
     if (node->junction_group != NULL || node->has_p0 || node->has_T0 ||
