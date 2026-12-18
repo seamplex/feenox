@@ -235,7 +235,11 @@ int feenox_problem_setup_snes_thermal_hydraulics(SNES snes) {
     // can stall at the upwind kink instead of searching across it.
     SNESLineSearch ls;
     petsc_call(SNESGetLineSearch(snes, &ls));
+#if PETSC_VERSION_LT(3,24,0)
     petsc_call(SNESLineSearchSetType(ls, SNESLINESEARCHL2));
+#else
+    petsc_call(SNESLineSearchSetType(ls, SNESLINESEARCHSECANT));
+#endif
   }
   return FEENOX_OK;
 }
