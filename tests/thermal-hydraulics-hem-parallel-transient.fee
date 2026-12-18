@@ -1,0 +1,122 @@
+DEFAULT_ARGUMENT_VALUE 1 thermal-hydraulics-hem-parallel.msh
+DEFAULT_ARGUMENT_VALUE 2 1
+DEFAULT_ARGUMENT_VALUE 3 1
+DEFAULT_ARGUMENT_VALUE 4 1.5e6
+DEFAULT_ARGUMENT_VALUE 5 1
+DEFAULT_ARGUMENT_VALUE 6 0
+DEFAULT_ARGUMENT_VALUE 7 0
+DEFAULT_ARGUMENT_VALUE 8 0
+DEFAULT_ARGUMENT_VALUE 9 0
+DEFAULT_ARGUMENT_VALUE 10 0
+DEFAULT_ARGUMENT_VALUE 11 inlet
+DEFAULT_ARGUMENT_VALUE 12 outlet
+DEFAULT_ARGUMENT_VALUE 13 5
+DEFAULT_ARGUMENT_VALUE 14 4
+DEFAULT_ARGUMENT_VALUE 15 0.02
+PROBLEM thermal_hydraulics TWO_PHASE_MODEL HEM DIM 2 MESH $1
+g_y = 0
+area = 0.01
+stream(time) = $4+if(time>0.2+$15/2,$8,0)
+drive(time) = 2000+if(time>0.2+$15/2,$9,0)
+factor(time) = $5+if(time>0.2+$15/2,$10,0)
+upper_heat(time) = if(time>0.2+$15/2,$6,0)
+lower_heat(time) = if(time>0.2+$15/2,$7,0)
+MATERIAL lead A=area D_h=0.1 f=0.02
+MATERIAL upper A=area D_h=0.1 f=0.02 q=upper_heat(t)
+MATERIAL lower A=area D_h=0.1 f=0.02*factor(t) q=lower_heat(t)
+BC $11 p=1e6+drive(t) h=stream(t)
+BC $12 p=1e6
+end_time = $13
+dt = $15
+snes_atol = 1e-12
+snes_rtol = 1e-12
+snes_stol = 1e-14
+SOLVE_PROBLEM
+
+VAR b n previous_time
+VECTOR old_density SIZE 4*(2*$14+1)
+VECTOR element_flow SIZE 4*(2*$14+1)
+VECTOR old_flow SIZE 4*(2*$14+1)
+VECTOR initial_junction_mass SIZE 2
+VECTOR initial_junction_energy SIZE 2
+VECTOR junction_mass_input SIZE 2
+VECTOR junction_energy_input SIZE 2
+axial_cells(b) = if(b=1|b=4,$14,2*$14)
+leg_length(b) = if(b=1|b=4,1,2*sqrt(2))
+dx(b) = leg_length(b)/axial_cells(b)
+px(b,s) = if(b=1,s,if(b=4,3+s,1+2*s))
+py(b,s) = if(b=1|b=4,0,if(b=2,1,-1)*min(2*s,2-2*s))
+density(b,s) = rho(px(b,s),py(b,s))
+enthalpy(b,s) = h(px(b,s),py(b,s))
+pressure(b,s) = p(px(b,s),py(b,s))
+index(b,n) = (b-1)*(2*$14+1)+n+1
+leg(i) = floor((i-1)/(2*$14+1))+1
+station(i) = i-1-(2*$14+1)*(leg(i)-1)
+orientation(b) = if(b=3,1,$2)
+step = if(in_static,0,t-previous_time)
+accumulation(b,n) = if(in_static,0,area*dx(b)*(density(b,n/axial_cells(b))-old_density(index(b,n)))/step)
+# The interior nodal mean plus its mass accumulation fixes adjacent segment flows.
+first_flow(b) = orientation(b)*mdot(px(b,1/axial_cells(b)),py(b,1/axial_cells(b)))+accumulation(b,1)/2
+element_flow[i] = if(station(i)<axial_cells(leg(i)),if(station(i)=0,first_flow(leg(i)),2*orientation(leg(i))*mdot(px(leg(i),station(i)/axial_cells(leg(i))),py(leg(i),station(i)/axial_cells(leg(i))))-element_flow(i-1)),0)
+port_flow(b,side) = element_flow(index(b,if(side,axial_cells(b)-1,0)))
+u_density(b,s) = density(b,s)*enthalpy(b,s)-pressure(b,s)
+leg_mass(b) = area*dx(b)*((density(b,0)+density(b,1))/2+sum(density(b,n/axial_cells(b)),n,1,axial_cells(b)-1))
+leg_energy(b) = area*dx(b)*((u_density(b,0)+u_density(b,1))/2+sum(u_density(b,n/axial_cells(b)),n,1,axial_cells(b)-1))
+mass = sum(leg_mass(b),b,1,4)
+energy = sum(leg_energy(b),b,1,4)
+junction_x(j) = if(j=1,1,3)
+junction_volume = area*(dx(1)+dx(2)+dx(3))/2
+junction_mass(j) = junction_volume*rho(junction_x(j),0)
+junction_energy(j) = junction_volume*(rho(junction_x(j),0)*h(junction_x(j),0)-p(junction_x(j),0))
+port_in(b,side) = if(side,1,-1)*port_flow(b,side)
+port_power(b,side) = port_in(b,side)*if(port_in(b,side)>0,enthalpy(b,if(side,1-1/axial_cells(b),1/axial_cells(b))),enthalpy(b,side))
+port_diffusion(b,side) = 1e-10*(enthalpy(b,if(side,1-1/axial_cells(b),1/axial_cells(b)))-enthalpy(b,side))
+junction_in(j) = if(j=1,port_in(1,1)+port_in(2,0)+port_in(3,0),port_in(2,1)+port_in(3,1)+port_in(4,0))
+junction_power(j) = (upper_heat(t)*area*dx(2)+lower_heat(t)*area*dx(3))/2+if(j=1,port_power(1,1)+port_power(2,0)+port_power(3,0)+port_diffusion(1,1)+port_diffusion(2,0)+port_diffusion(3,0),port_power(2,1)+port_power(3,1)+port_power(4,0)+port_diffusion(2,1)+port_diffusion(3,1)+port_diffusion(4,0))
+mean_density(b,n) = (density(b,n/axial_cells(b))+density(b,(n+1)/axial_cells(b)))/2
+inertia(b,n) = if(in_static,0,dx(b)/area*(element_flow(index(b,n))-old_flow(index(b,n)))/step)
+segment_drop(b,n) = 0.02*if(b=3,factor(t),1)*dx(b)/0.1*element_flow(index(b,n))*abs(element_flow(index(b,n)))/(2*mean_density(b,n)*area^2)+element_flow(index(b,n))^2/area^2*(1/density(b,(n+1)/axial_cells(b))-1/density(b,n/axial_cells(b)))+inertia(b,n)
+segment_error(b,n) = abs(pressure(b,n/axial_cells(b))-pressure(b,(n+1)/axial_cells(b))-segment_drop(b,n))/2000
+upstream_s = if($3>0,1-1/axial_cells(2),1/axial_cells(2))
+flow = $3*orientation(1)*mdot(if($3>0,0,4),0)
+upper_flow = $3*orientation(2)*mdot(2,1)
+lower_flow = $3*mdot(2,-1)
+fraction = upper_flow/(upper_flow+lower_flow)
+IF in_static
+  initial_mass = mass
+  initial_energy = energy
+  initial_junction_mass[i] = junction_mass(i)
+  initial_junction_energy[i] = junction_energy(i)
+  initial_flow = flow
+  initial_fraction = fraction
+  startup_error = (abs(junction_in(1))+abs(junction_in(2)))/initial_flow
+  startup_error = startup_error+sum(sum(abs(enthalpy(b,n/axial_cells(b))-$4)/3e6,n,0,axial_cells(b)),b,1,4)
+ELSE
+  grid_error = max(grid_error,abs(step/$15-1))
+  external_left = accumulation(1,0)/2+port_flow(1,0)
+  external_right = accumulation(4,axial_cells(4))/2-port_flow(4,1)
+  mass_input = mass_input+(external_left+external_right)*step
+  boundary_heat = external_left*if($3>0&external_left>0,stream(t),h(0,0))+external_right*if($3<0&external_right>0,stream(t),h(4,0))
+  energy_input = energy_input+(boundary_heat+(upper_heat(t)+lower_heat(t))*area*2*sqrt(2))*step
+  mass_error = max(mass_error,abs(mass-initial_mass-mass_input)/initial_mass)
+  energy_error = max(energy_error,abs(energy-initial_energy-energy_input)/(initial_mass*3e6))
+  junction_mass_input[i] = junction_mass_input(i)+junction_in(i)*step
+  junction_energy_input[i] = junction_energy_input(i)+junction_power(i)*step
+  junction_mass_error = max(junction_mass_error,sum(abs(junction_mass(i)-initial_junction_mass(i)-junction_mass_input(i))/initial_junction_mass(i),i,1,2))
+  junction_energy_error = max(junction_energy_error,sum(abs(junction_energy(i)-initial_junction_energy(i)-junction_energy_input(i))/(initial_junction_mass(i)*3e6),i,1,2))
+  momentum_error = max(momentum_error,sum(sum(segment_error(b,n),n,0,axial_cells(b)-1),b,1,4))
+  path_error = max(path_error,abs(sum(segment_drop(2,n),n,0,axial_cells(2)-1)-sum(segment_drop(3,n),n,0,axial_cells(3)-1))/2000)
+  inertia_peak = max(inertia_peak,sum(sum(abs(inertia(b,n))/2000,n,0,axial_cells(b)-1),b,1,4))
+  storage_change = max(storage_change,sum(abs(junction_mass(i)/initial_junction_mass(i)-1),i,1,2))
+  fraction_change = max(fraction_change,abs(fraction-initial_fraction))
+  flow_change = max(flow_change,abs(flow/initial_flow-1))
+  symmetry_error = max(symmetry_error,abs(upper_flow/lower_flow-1))
+ENDIF
+previous_time = t
+old_flow[i] = element_flow(i)
+old_density[i] = if(station(i)<axial_cells(leg(i))+1,density(leg(i),station(i)/axial_cells(leg(i))),0)
+IF done
+  PRINT %.12g startup_error mass_error energy_error junction_mass_error junction_energy_error momentum_error path_error grid_error
+  PRINT %.12g flow upper_flow lower_flow h(if($3>0,3,1),0) enthalpy(2,upstream_s) enthalpy(3,upstream_s)
+  PRINT %.12g initial_flow initial_fraction fraction fraction_change flow_change inertia_peak symmetry_error storage_change
+ENDIF

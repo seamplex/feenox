@@ -10,7 +10,10 @@ Line(3) = {3, 5};
 Line(4) = {2, 4};
 Line(5) = {4, 5};
 Line(6) = {5, 6};
-Transfinite Curve{1:6} = 5;
+If (!Exists(N))
+  N = 4;
+EndIf
+Transfinite Curve{1:6} = N+1;
 If (Exists(Orientation))
   If (Orientation)
     ReverseMesh Curve{1, 2, 3, 6};

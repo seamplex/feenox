@@ -276,9 +276,9 @@ These are steady ideal-network verification cases, not experimental
 validation or proof of a unique solution for arbitrary boiling networks.
 The tests use tight residual and step tolerances (`snes_atol=snes_rtol=1e-12`,
 `snes_stol=1e-14`) so a small global Newton step cannot mask the small
-20 Pa driving-pressure momentum error. Transient circulation, configured
-junction losses, phase separation and critical-flow modeling remain outside
-this increment.
+20 Pa driving-pressure momentum error. Transient split/rejoin checks are
+described below. Configured junction losses, phase separation and critical-flow
+modeling remain outside this increment.
 
 [`thermal-hydraulics-hem-pressure.fee`](../tests/thermal-hydraulics-hem-pressure.fee)
 prescribes static pressures at both pipe endpoints and entering enthalpy,
@@ -480,8 +480,8 @@ to 0.004 s in time and 0.01 s in mesh refinement. Other changes are limited
 to 0.01 s in time and 0.015 s in mesh refinement. Width must
 decrease at every level and remain below 0.1 s on the finest level.
 No constant-density residence-time limit or asymptotic first-order rate is
-claimed for these nonlinear fronts. Transient parallel-network verification
-and experimental two-phase benchmark validation remain later increments.
+claimed for these nonlinear fronts. Transient network phase-front refinement and
+experimental two-phase benchmark validation remain later increments.
 
 ### Transient ideal HEM tees
 
@@ -522,9 +522,120 @@ direction, relative junction-mass change above `1e-4`, and the intended
 initial/final junction phase. Timestep rejection is disabled and actual
 steps must match 0.01 s within `1e-8` relative error.
 
-This verifies transient junction storage and ideal mixing/splitting, not
-transient parallel-branch flow distribution, phase separation, junction-loss
-closures, time/mesh convergence at tees, or experimental two-phase validation.
+This fixture verifies transient junction storage and ideal mixing/splitting.
+Parallel-branch flow distribution is checked separately below. Phase
+separation, junction-loss closures, time/mesh convergence at tees and
+experimental two-phase validation are not covered.
+
+### Transient HEM parallel split/rejoin
+
+[`thermal-hydraulics-hem-parallel-transient.fee`](../tests/thermal-hydraulics-hem-parallel-transient.fee)
+extends the existing two-pressure split/rejoin network to time-dependent
+flow distribution. No new residual equations or correlations are needed:
+nodal storage, segment inertia and shared-node mixing already apply to
+this topology. Both boundary pressures are prescribed; no stream mass flow
+or branch fraction is imposed.
+
+Forty backward-Euler runs start from solved steady states with 1 MPa outlet
+pressure and 2000 Pa driving pressure. Cases include a pressure increase to
+4000 Pa, positive/negative inlet-enthalpy steps, one-sided heating/cooling,
+unequal branch heating and resistance, and changes of the lower branch's
+prescribed Darcy factor between one and four times the upper branch factor.
+Pressure-step cases also cover liquid and vapor. Each case runs in both
+physical flow directions and with reversed lead/upper-branch elements.
+The step at 0.2 s uses a midpoint threshold; the timestep is 0.02 s, with
+rejection disabled and actual-step relative error limited to `1e-8`.
+Mixture/vapor runs continue to 5 s; liquid pressure-step runs use 20 s to
+allow their slower inertial relaxation.
+
+The fixture explicitly sums half-cell inventories over all four legs.
+Both pressure boundaries include endpoint mass storage in their external
+fluxes, with entering enthalpy prescribed only at the upstream boundary.
+Integrated whole-network and both junction mass/energy balances are checked,
+including local heating and the small upwind-flow regularization.
+Junction errors use each junction's initial inventory references, as in
+the tee checks.
+
+Interior nodal `mdot` is an average, not a segment flow. Following the existing
+network-verification approach, an interior mean and that node's mass
+accumulation recover the first segment flow in each leg. Subsequent segment
+flows are recovered from adjacent nodal means, not by imposing uniform flow
+or a prescribed split. These reconstructed flows check every segment's
+momentum balance, including `L/A*d(mdot)/dt`, Darcy friction and
+density-change acceleration. Summed upper/lower path drops, including
+inertia, must agree between the shared split/rejoin pressures. Because one
+interior mass balance per leg is used for reconstruction, this is not an
+independent residual check of those four mass equations.
+The transient branch-fraction diagnostic uses the two interior midpoint
+means; instantaneous branch port flows need not equal these means while
+the branch inventories change.
+
+Startup, integrated mass/energy errors, summed normalized segment momentum
+errors and path-drop mismatch must each remain below `1e-7`. Momentum and
+path errors are normalized by the initial 2000 Pa driving pressure.
+Tests require a total-flow excursion above 1%, nonzero junction storage,
+and summed absolute inertia above `1e-3` of the pressure scale. Symmetric
+cases retain equal branch flows within `1e-7` throughout; asymmetric cases
+require a branch-fraction excursion above 0.001, with the intended final
+redistribution for heating/cooling and resistance changes.
+
+The initial split agrees with the constant-density Darcy resistance ratio
+within 0.001 absolute fraction. An independent 1 MPa saturation-pair density
+also checks the initial mixture total flow against a resistive-network
+estimate within 0.5%, allowing pressure/density and acceleration corrections.
+Every transient's final total/branch flows and three stream enthalpies
+must agree within `2e-5*(1+abs(reference))` with a separately solved steady
+network using the final boundary, heat-source and resistance values.
+These baseline cases check transient discrete balances, redistribution and
+steady limits. The following cases add time/mesh self-convergence; neither
+establishes stability/uniqueness for arbitrary boiling networks or
+experimental two-phase validation.
+
+### Transient parallel-network time and mesh refinement
+
+The same fixture accepts the number of cells per geometric curve and the
+timestep as arguments 14 and 15, retaining defaults of four and 0.02 s.
+The mesh generator's optional `N` sets that cell count on all six curves.
+Each lead has `N` elements and each complete parallel path has `2*N`.
+Inventories, junction half-volumes, segment-flow reconstruction and inertia
+checks use the actual cell count; no fixed eight-element path sum remains.
+The inlet/source jump uses `0.2+dt/2`, retaining the pre-step sample at 0.2 s
+on all aligned time grids.
+
+Thirty-two additional runs refine heated and cooled upper-branch mixture
+transients. They start at 1.5 MJ/kg with equal prescribed branch friction
+and apply `q_upper=+/-1e7` W/m3 after 0.2 s, keeping the other branch
+adiabatic. The normal-element/forward-flow configuration and the
+reversed-element/reverse-flow configuration each cover both heat signs.
+The original 40 cases independently cover the full direction/orientation
+matrix.
+
+Time refinement holds `N=8` fixed and halves the backward-Euler timestep
+through 0.04, 0.02, 0.01 and 0.005 s. Mesh refinement holds 0.005 s fixed
+and doubles `N` through 2, 4, 8 and 16. At the common transient time of 1 s,
+the tests compare total entering pipe flow, the two branch midpoint flow
+means, the rejoin mixed enthalpy, and the upper-branch fraction of the
+sum of the two midpoint means. These are transient values, not the
+settled-state observables of the preceding tests.
+
+For each of those five observables, both signed successive-difference
+ratios must lie in `[0.35,0.7]` on each independent refinement axis.
+This rejects reversals or nonshrinking corrections without treating an
+exactly zero coarse difference as convergence. The last timestep-halving
+changes must remain below 0.002 kg/s for each flow, 100 J/kg for mixed
+enthalpy and `5e-5` absolute branch fraction. The last mesh-doubling changes
+are bounded by 0.01 kg/s, 250 J/kg and `7e-4`, respectively.
+
+All startup, network/junction mass and energy, segment momentum and path
+checks retain the `1e-7` normalized tolerance on every grid; actual steps
+must agree with the prescribed timestep within `1e-8` relative error.
+Rejection remains disabled. Each case must show the expected redistribution,
+mixed-enthalpy response, nonzero junction storage and segment inertia.
+The observed ratios are consistent with first-order convergence for these
+smooth-in-phase mixture responses. They do not prove an asymptotic rate
+for arbitrary two-phase networks or remove the finite error on the other,
+fixed axis. Independent tee refinement, phase-crossing network refinement,
+and experimental benchmark validation remain future increments.
 
 ### Thermodynamic property verification
 

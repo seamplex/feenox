@@ -73,8 +73,9 @@
        in place; ideal steady branching/mixing/splitting supported;
        sealed/flowing HEM transients with ideal shared-node mixing/splitting,
        steady startup or explicit initial fields supported; transient tees
-       verified; configured components and transient parallel-network
-       verification remain
+       and pressure-driven parallel split/rejoin networks verified;
+       mixture parallel-network time/mesh refinement in place; configured
+       components, tee/phase-front refinement and independent validation remain
    - `FLUID` to choose light or heavy water or another fluid
    - `TWO_PHASE_MODEL` to choose the formulation
    - implement a homogeneous-equilibrium or homogeneous-mixture model first
@@ -104,7 +105,7 @@
        resistance, unequal heating/cooling, all three phase regimes and
        reversed flow/elements; solved distributions, equal path pressure
        drops, connection mixing and full conservation checked;
-       configured components, transient circulation and validation remain
+       configured components, natural-circulation transients and validation remain
      - sealed HEM heating/cooling verifies consistent p-h initial inventories,
        constant mass, U-U_0=q*A*L*t and crossings at both saturation endpoints;
        fixed-step heat-ramp tests verify first-order time convergence,
@@ -121,12 +122,21 @@
        both directions, with timestep rejection disabled and signed final
        temporal-difference ratios in [0.35,0.75]; norm-minimizing HEM
        transient line search resolves tested condensation startup stalls;
-       transient parallel-network verification remains
+       transient network phase-front refinement remains
      - transient ideal tee mixing/splitting verifies steady startup, nodal
        junction storage, whole-network and local mass/energy flux balances,
        enthalpy/heating/cooling steps and both saturation crossings in both
-       element orientations; transient parallel split/rejoin flow
-       distribution, tee time/mesh refinement and benchmark validation remain
+       element orientations; tee time/mesh refinement remains
+     - transient pressure-driven parallel split/rejoin verifies solved flow
+       redistribution under pressure, enthalpy, heat-source and resistance
+       steps, whole-network and both junction inventories, segment inertia
+       and equal total path drops, symmetry and separately solved final
+       steady limits in both flow directions and element orientations;
+       heated/cooled mixture network time/mesh refinement verifies total
+       and branch flows, branch fraction and mixed enthalpy at a common
+       transient time on independent grids, with shrinking signed
+       corrections and all storage/momentum checks retained;
+       tee and phase-crossing network refinement and benchmark validation remain
    - add benchmark validation as the implementation matures
    - add slip, drift-flux and other advanced closures afterward
  * thermal-hydraulics dump and restart

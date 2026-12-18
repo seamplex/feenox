@@ -8,6 +8,7 @@ DEFAULT_ARGUMENT_VALUE 7 0
 DEFAULT_ARGUMENT_VALUE 8 inlet
 DEFAULT_ARGUMENT_VALUE 9 outlet
 DEFAULT_ARGUMENT_VALUE 10 "unused=0"
+DEFAULT_ARGUMENT_VALUE 11 20
 PROBLEM thermal_hydraulics TWO_PHASE_MODEL HEM DIM 2 MESH $1
 g_y = 0
 area = 0.01
@@ -21,7 +22,7 @@ snes_stol = 1e-14
 MATERIAL lead A=area D_h=0.1 f=0.02
 MATERIAL upper A=area D_h=0.1 f=0.02 q=q_upper
 MATERIAL lower A=area D_h=0.1 f=0.02*lower_factor q=q_lower
-BC $8 p=1000020 h=h_in
+BC $8 p=1e6+$11 h=h_in
 BC $9 p=1e6
 $10
 SOLVE_PROBLEM

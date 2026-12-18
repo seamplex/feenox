@@ -432,6 +432,169 @@ checkhemparallel 1 1.5e6 1 0 0 inlet outlet "p_guess(x,y)=1e6"
 rm -f "${parallel_mesh}" "${parallel_reversed_mesh}"
 trap - EXIT HUP INT TERM
 
+checkhemparalleltransient() {
+  echo "Checking transient HEM split/rejoin: ${direction} ${orientation} $*"
+  duration=5
+  if [ "$1" = 4e5 ]; then duration=20; fi
+  transient=$(${feenox} "${dir}/thermal-hydraulics-hem-parallel-transient.fee" "${parallel_mesh}" \
+    "${orientation}" "${direction}" "$1" "$2" "$3" "$4" "$5" "$6" "$7" \
+    "${entering}" "${leaving}" "${duration}" --ts_type=beuler --ts_adapt_type=none \
+    --ts_max_step_rejections=0) || exit $?
+  settled=$(${feenox} "${dir}/thermal-hydraulics-hem-parallel.fee" "${parallel_mesh}" "${orientation}" \
+    "${direction}" "($1+$5)" "($2+$7)" "$3" "$4" "${entering}" "${leaving}" unused=0 "(2000+$6)") || exit $?
+  printf '%s\nEND_TRANSIENT\n%s\n' "${transient}" "${settled}" | awk \
+    -v base="$1" -v factor="$2" -v distribution="$8" '
+    function abs(x) {return x<0 ? -x : x}
+    function numeric(x) {return x ~ /^[+-]?([0-9]+[.]?[0-9]*|[.][0-9]+)([eE][+-]?[0-9]+)?$/}
+    /^END_TRANSIENT$/ {steady=1; next}
+    {
+      for(i=1;i<=NF;i++) if(!numeric($i)) bad=1
+      if(steady) {
+        row++
+        if(row==1 && (NF!=1 || $1<0 || $1>1e-7)) bad=1
+        if(row==2) {
+          if(NF!=6) bad=1
+          for(i=1;i<=6;i++) if(abs($i-final[i])>2e-5*(1+abs($i))) bad=1
+        }
+        next
+      }
+      if(NR==1) {
+        if(NF!=8) bad=1
+        for(i=1;i<=7;i++) if($i<0 || $i>1e-7) bad=1
+        if($8<0 || $8>1e-8) bad=1
+      }
+      if(NR==2) {
+        if(NF!=6 || !($1>0 && $2>0 && $3>0)) bad=1
+        for(i=1;i<=6;i++) final[i]=$i
+      }
+      if(NR==3) {
+        if(NF!=8 || !($1>0 && $2>0 && $2<1 && $3>0 && $3<1) ||
+           $4<0 || !($5>0.01 && $6>1e-3) || $7<0 || !($8>1e-7)) bad=1
+        if(abs($2-sqrt(factor)/(1+sqrt(factor)))>1e-3) bad=1
+        if(distribution==0 && $7>1e-7) bad=1
+        if(distribution!=0 && $4<1e-3) bad=1
+        if((distribution==1 || distribution==-1) && distribution*($3-$2)<1e-3) bad=1
+        if(base==1.5e6) {
+          x=(base-762682.84433541063)/(2777119.5376846618-762682.84433541063)
+          rho=1/((1-x)/887.12745167477908+x/5.1453858531826837)
+          lead=0.02*2/0.1/(2*rho*0.01^2)
+          upper=0.02*2*sqrt(2)/0.1/(2*rho*0.01^2)
+          parallel=1/(1/sqrt(upper)+1/sqrt(factor*upper))^2
+          if(abs($1/sqrt(2000/(lead+parallel))-1)>0.005) bad=1
+        }
+      }
+    }
+    END {exit(bad || NR!=30 || row!=26)}
+  ' || { echo "HEM transient split/rejoin balance, inertia, distribution or steady-limit error"; printf '%s\n%s\n' "${transient}" "${settled}"; exit 1; }
+}
+parallel_mesh=$(mktemp "${TMPDIR:-/tmp}/feenox-hem-parallel-transient-XXXXXX.msh") || exit $?
+trap 'rm -f "${parallel_mesh}"' EXIT
+trap 'exit 1' HUP INT TERM
+for orientation in 1 "(0-1)"; do
+  reversed=0
+  if [ "${orientation}" = "(0-1)" ]; then reversed=1; fi
+  gmsh -v 0 -1 -setnumber Orientation "${reversed}" "${dir}/thermal-hydraulics-hem-parallel.geo" -o "${parallel_mesh}" || exit $?
+  for ends in "1 inlet outlet" "(0-1) outlet inlet"; do
+    set -- ${ends}
+    direction=$1
+    entering=$2
+    leaving=$3
+    checkhemparalleltransient 1.5e6 1 0 0 0 2000 0 0
+    checkhemparalleltransient 1.5e6 1 0 0 2e5 0 0 0
+    checkhemparalleltransient 1.5e6 4 0 0 "(0-2e5)" 0 0 2
+    checkhemparalleltransient 1.5e6 1 1e7 0 0 0 0 -1
+    checkhemparalleltransient 1.5e6 1 "(0-1e7)" 0 0 0 0 1
+    checkhemparalleltransient 1.5e6 4 1e7 "(0-1e7)" 0 0 0 -1
+    checkhemparalleltransient 1.5e6 1 0 0 0 0 3 1
+    checkhemparalleltransient 1.5e6 4 0 0 0 0 "(0-3)" -1
+    checkhemparalleltransient 4e5 1 0 0 0 2000 0 0
+    checkhemparalleltransient 3e6 1 0 0 0 2000 0 0
+  done
+done
+rm -f "${parallel_mesh}"
+trap - EXIT HUP INT TERM
+
+checkhemnetworkrefinement() {
+  result=$(${feenox} "${dir}/thermal-hydraulics-hem-parallel-transient.fee" "${network_mesh}" \
+    "${network_orientation}" "${network_direction}" 1.5e6 1 "${network_heat}" 0 0 0 0 \
+    "${entering}" "${leaving}" 1 "$1" "$2" --ts_type=beuler --ts_adapt_type=none \
+    --ts_max_step_rejections=0) || exit $?
+  printf '%s\n' "${result}" | awk -v change="${expected_change}" '
+    function numeric(x) {return x ~ /^[+-]?([0-9]+[.]?[0-9]*|[.][0-9]+)([eE][+-]?[0-9]+)?$/}
+    {for(i=1;i<=NF;i++) if(!numeric($i)) bad=1}
+    NR==1 {
+      if(NF!=8) bad=1
+      for(i=1;i<=7;i++) if($i<0 || $i>1e-7) bad=1
+      if($8<0 || $8>1e-8) bad=1
+    }
+    NR==2 {
+      if(NF!=6 || !($1>0 && $2>0 && $3>0) || change*($4-1.5e6)<1000) bad=1
+      total=$1; upper=$2; lower=$3; mixed_h=$4
+    }
+    NR==3 {
+      if(NF!=8 || !($1>0 && $2>0 && $2<1 && $3>0 && $3<1) ||
+         change*(0.5-$3)<0.001 || $4<0.001 || $5<0.01 || $6<1e-3 ||
+         $7<0 || $8<1e-4) bad=1
+      printf "%.15g %.15g %.15g %.15g %.15g\n",total,upper,lower,mixed_h,$3
+    }
+    END {exit(bad || NR!=3)}
+  ' || { echo "HEM network-refinement balance or transient-response error: ${result}" >&2; exit 1; }
+}
+network_mesh=$(mktemp "${TMPDIR:-/tmp}/feenox-hem-network-refinement-XXXXXX.msh") || exit $?
+trap 'rm -f "${network_mesh}"' EXIT
+trap 'exit 1' HUP INT TERM
+for configuration in "1 1 0 inlet outlet" "(0-1) (0-1) 1 outlet inlet"; do
+  set -- ${configuration}
+  network_orientation=$1
+  network_direction=$2
+  reversed=$3
+  entering=$4
+  leaving=$5
+  for network_heat in 1e7 "(0-1e7)"; do
+    expected_change=1
+    if [ "${network_heat}" = "(0-1e7)" ]; then expected_change=-1; fi
+    for axis in time mesh; do
+      echo "Checking HEM network ${axis} refinement: ${configuration} ${network_heat}"
+      levels=$(
+        for level in 1 2 3 4; do
+          if [ "${axis}" = time ]; then
+            cells=8
+            timestep=$(awk -v level="${level}" 'BEGIN {print 0.04/2^(level-1)}')
+          else
+            cells=$(awk -v level="${level}" 'BEGIN {print 2^level}')
+            timestep=0.005
+          fi
+          gmsh -v 0 -1 -setnumber N "${cells}" -setnumber Orientation "${reversed}" \
+            "${dir}/thermal-hydraulics-hem-parallel.geo" -o "${network_mesh}" || exit $?
+          response=$(checkhemnetworkrefinement "${cells}" "${timestep}") || exit $?
+          printf '%s %s\n' "${level}" "${response}"
+        done
+      ) || exit $?
+      printf '%s\n' "${levels}"
+      printf '%s\n' "${levels}" | awk -v axis="${axis}" '
+        function abs(x) {return x<0 ? -x : x}
+        {if(NF!=6 || $1!=NR) bad=1; for(j=2;j<=6;j++) v[NR,j]=$j}
+        END {
+          for(j=2;j<=6;j++) {
+            for(i=2;i<=3;i++) {
+              coarse=v[i,j]-v[i-1,j]; fine=v[i+1,j]-v[i,j]
+              ratio=coarse==0 ? 0 : fine/coarse
+              if(ratio<0.35 || ratio>0.7) bad=1
+            }
+            if(j==5) limit=axis=="time" ? 100 : 250
+            else if(j==6) limit=axis=="time" ? 5e-5 : 7e-4
+            else limit=axis=="time" ? 0.002 : 0.01
+            if(abs(v[4,j]-v[3,j])>limit) bad=1
+          }
+          if(bad || NR!=4) {print "HEM network " axis "-refinement failure"; exit 1}
+        }
+      ' || exit 1
+    done
+  done
+done
+rm -f "${network_mesh}"
+trap - EXIT HUP INT TERM
+
 checkhemrefinement() {
   echo "Checking HEM mesh refinement: $*"
   levels=$(
