@@ -13,6 +13,7 @@ DEFAULT_ARGUMENT_VALUE 12 outlet
 DEFAULT_ARGUMENT_VALUE 13 5
 DEFAULT_ARGUMENT_VALUE 14 4
 DEFAULT_ARGUMENT_VALUE 15 0.02
+DEFAULT_ARGUMENT_VALUE 16 0
 PROBLEM thermal_hydraulics TWO_PHASE_MODEL HEM DIM 2 MESH $1
 g_y = 0
 area = 0.01
@@ -111,6 +112,11 @@ ELSE
   fraction_change = max(fraction_change,abs(fraction-initial_fraction))
   flow_change = max(flow_change,abs(flow/initial_flow-1))
   symmetry_error = max(symmetry_error,abs(upper_flow/lower_flow-1))
+ENDIF
+IF $16>0
+  IF abs(t/$16-floor(t/$16+0.5))<1e-8
+    PRINT %.12g t h(2,1) h(if($3>0,3,1),0) h(if($3>0,4,0),0) quality(2,1) quality(if($3>0,3,1),0) quality(if($3>0,4,0),0) flow upper_flow lower_flow
+  ENDIF
 ENDIF
 previous_time = t
 old_flow[i] = element_flow(i)

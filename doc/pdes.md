@@ -681,6 +681,47 @@ for arbitrary two-phase networks or remove the finite error on the other,
 fixed axis. Phase-crossing network refinement and experimental benchmark
 validation remain future increments.
 
+### Phase-crossing split/rejoin diagnostics and current blocker
+
+The parallel transient fixture's optional argument 16 enables history output
+at the requested sampling interval; its default of zero preserves the
+original three-row summary. Samples contain enthalpy and quality at the fixed
+upper-branch midpoint, physical rejoin and physical outlet, together with the
+total entering and two branch-midpoint flow means. Each history row has ten
+columns, beginning with time. No moving, mesh-dependent observation point is
+used. The original final summaries are still emitted when sampling is enabled.
+
+Phase-front probes have not established a passing refinement matrix.
+Mixture-to-liquid condensation can exhaust Newton iterations near a residual
+floor of order `1e-11` to `1e-10` with the fixture's strict tolerances.
+Increasing line-search/Newton iteration budgets resolves some cases, but
+not the complete independent time/mesh matrix. Trial absolute-residual or
+relative-update tolerances that terminate earlier can violate the existing
+`1e-7` summed segment-momentum limit. No such workaround is enabled in the
+default regression runner, and no production solver settings are changed.
+
+For example, the following case starts from 0.764 MJ/kg and cools only the
+upper branch after 0.2 s. Strict fixed-step runs failed with PETSc 3.22.5.
+The command uses the current rejection-option spelling; older PETSc
+releases also need their supported equivalent configured to zero.
+This is a diagnostic reproducer, not a passing regression:
+
+```sh
+mesh=$(mktemp /tmp/feenox-condensation-XXXXXX.msh)
+trap 'rm -f "$mesh"' EXIT
+gmsh -v 0 -1 -setnumber N 8 tests/thermal-hydraulics-hem-parallel.geo -o "$mesh"
+./feenox tests/thermal-hydraulics-hem-parallel-transient.fee "$mesh" \
+  1 1 7.64e5 1 '(0-4e6)' 0 0 0 0 inlet outlet 1.2 8 0.04 0.04 \
+  --ts_type=beuler --ts_adapt_type=none --ts_max_step_rejections=0 \
+  --snes_linesearch_max_it=10 --snes_max_it=200 \
+  --snes_monitor_short --snes_converged_reason
+```
+
+Resolve this nonlinear-convergence gap before enabling phase-crossing
+network refinement regressions. Later low-quality flow oscillations,
+phase-crossing tee refinement and independent benchmark validation also
+remain unverified.
+
 ### Thermodynamic property verification
 
 After bootstrapping/configuring, run:

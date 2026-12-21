@@ -140,6 +140,11 @@
        transient time on independent grids, with shrinking signed
        corrections and all storage/momentum checks retained;
        phase-crossing network refinement and benchmark validation remain
+       - phase-front probes expose fixed-step mixture-to-liquid condensation
+         Newton failures near the residual floor; larger iteration budgets
+         and trial tolerances do not pass the full matrix with the existing
+         momentum/conservation limits; resolve this before enabling the
+         phase-crossing refinement regressions
    - add benchmark validation as the implementation matures
    - add slip, drift-flux and other advanced closures afterward
  * thermal-hydraulics dump and restart
