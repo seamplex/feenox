@@ -1,0 +1,17 @@
+DEFAULT_ARGUMENT_VALUE 2 0
+PROBLEM thermal_hydraulics TWO_PHASE_MODEL HEM DIM 2 MESH $1
+g_y = 0
+MATERIAL lead A=0.01 D_h=0.1 f=0.02 q=if(t>0,1e6,0)
+MATERIAL upper A=0.01 D_h=0.1 f=0.02 q=if(t>0,1e6,0)
+MATERIAL lower A=0.01 D_h=0.1 f=0.02 q=if(t>0,1e6,0)
+BC inlet p=1e6 h=1.5e6
+BC outlet p=1e6 h=1.5e6+4*$2
+p_0(x,y) = 1e6
+h_0(x,y) = 1.5e6+$2*x
+mdot_0(x,y) = 0
+end_time = 0.04
+dt = 0.04
+snes_atol = 1e-12
+snes_rtol = 1e-12
+snes_stol = 1e-14
+SOLVE_PROBLEM

@@ -106,6 +106,7 @@ struct th_pipe_t {
 struct th_node_t {
   double V;                  // volume (half of the adjacent pipes)
   double Q;                  // heat (W) deposited into the control volume
+  double h_origin;           // fixed enthalpy origin for transient conserved energy U-h_origin*M
   double A;                  // area of the first adjacent pipe (used in velocity BCs)
   physical_group_t *junction_group;
   double junction_area;      // area defining the junction reference pressure
@@ -217,6 +218,7 @@ struct thermal_hydraulics_t {
   double mdot_ref;
   double p_ref;
   double h_ref;
+  double conserved_dt;       // timestep used to normalize transient HEM inventory definitions
   
   // flag for transient steps
   int transient;

@@ -12,7 +12,8 @@ The default model remains single-phase IF97 region-1 liquid water with nodal
 pressure and temperature unknowns. Opt-in `TWO_PHASE_MODEL HEM` instead uses
 pressure and specific enthalpy in the restricted solver described below.
 Pipe mass flows and nodal mass and internal-energy inventories retain their
-existing balance equations.
+existing balance equations. HEM transients use a fixed enthalpy origin in the
+stored energy coordinate, without changing physical enthalpy or energy.
 
 The internal fluid interface in
 [`thermal_hydraulics.h`](../src/pdes/thermal_hydraulics/thermal_hydraulics.h)
@@ -326,8 +327,10 @@ the pressure-enthalpy density with HEM rather than interpreting enthalpy as
 temperature. The existing `mdot_0`/`v_0` mutual exclusion remains.
 
 Initial fields skip the steady solve and initialize each control volume with
-`M=V*rho` and `U=V*(rho*h-p)`. The existing implicit PETSc time integration
-and mass/internal-energy residuals are reused, including invalid-trial-state
+`M=V*rho` and physical `U=V*(rho*h-p)`. Before time integration, HEM stores
+`E=U-h_origin*M`, with each node's `h_origin` fixed to its initial enthalpy.
+The existing implicit PETSc time integration and mass/internal-energy balances
+are reused, including invalid-trial-state
 domain reporting. For a rigid sealed volume, phase evolution is isochoric,
 not isobaric: cooling can cause liquid to enter the dome or vapor to condense,
 while heating can take a mixture into either pure-phase region.
@@ -480,8 +483,9 @@ to 0.004 s in time and 0.01 s in mesh refinement. Other changes are limited
 to 0.01 s in time and 0.015 s in mesh refinement. Width must
 decrease at every level and remain below 0.1 s on the finest level.
 No constant-density residence-time limit or asymptotic first-order rate is
-claimed for these nonlinear fronts. Transient network phase-front refinement and
-experimental two-phase benchmark validation remain later increments.
+claimed for these nonlinear fronts. Parallel-network phase-front refinement
+is covered below; phase-crossing tee refinement and experimental two-phase
+benchmark validation remain later increments.
 
 ### Transient ideal HEM tees
 
@@ -678,10 +682,11 @@ mixed-enthalpy response, nonzero junction storage and segment inertia.
 The observed ratios are consistent with first-order convergence for these
 smooth-in-phase mixture responses. They do not prove an asymptotic rate
 for arbitrary two-phase networks or remove the finite error on the other,
-fixed axis. Phase-crossing network refinement and experimental benchmark
+fixed axis. Phase-crossing network enthalpy/phase-arrival refinement is
+covered below; low-quality flow convergence and experimental benchmark
 validation remain future increments.
 
-### Phase-crossing split/rejoin diagnostics and current blocker
+### Phase-crossing split/rejoin diagnostics and startup consistency
 
 The parallel transient fixture's optional argument 16 enables history output
 at the requested sampling interval; its default of zero preserves the
@@ -691,36 +696,242 @@ total entering and two branch-midpoint flow means. Each history row has ten
 columns, beginning with time. No moving, mesh-dependent observation point is
 used. The original final summaries are still emitted when sampling is enabled.
 
-Phase-front probes have not established a passing refinement matrix.
-Mixture-to-liquid condensation can exhaust Newton iterations near a residual
-floor of order `1e-11` to `1e-10` with the fixture's strict tolerances.
-Increasing line-search/Newton iteration budgets resolves some cases, but
-not the complete independent time/mesh matrix. Trial absolute-residual or
-relative-update tolerances that terminate earlier can violate the existing
-`1e-7` summed segment-momentum limit. No such workaround is enabled in the
-default regression runner, and no production solver settings are changed.
+Initial phase-front probes did not establish a passing refinement matrix.
+Runs configured for mixture-to-liquid condensation exhausted Newton
+iterations near a residual floor of order `1e-11` to `1e-10`. Frozen-step
+replay located one such failure before cooling began: saturation switching
+was not its cause. Larger iteration budgets and trial tolerances did not
+resolve the complete matrix while preserving the `1e-7` summed
+segment-momentum limit; no tolerance workaround is enabled.
+
+The steady solve leaves small algebraic errors in the redundant mass and
+internal-energy unknowns. Carrying these errors into TS forces the first
+Newton solve to adjust the conserved state even without external forcing,
+introducing derivative/cancellation noise. HEM now reconstructs these
+inventories exactly from the converged p-h state once, before TS starts:
+`M=V*rho` and `E=V*(rho*(h-h_origin)-p)` for the supported ideal HEM nodes,
+where `h_origin` is the initial enthalpy at each node. Pressure,
+enthalpy and pipe flows are unchanged. This is initial-condition consistency,
+not a per-step projection: subsequent stored inventories and time derivatives
+remain solver unknowns. Single-phase initialization, solver tolerances,
+time-derivative arithmetic and rejection settings are unchanged.
+
+The energy coordinate addresses a separate multi-step precision issue.
+In absolute-energy coordinates, tiny inventory changes leave `Udot` and
+`h*Mdot` nearly equal, even though their difference sets the energy residual.
+A fixed origin gives the equivalent expression
+`Edot-(h-h_origin)*Mdot`. No derivative of the origin is present, and
+neighbor-to-neighbor enthalpy differences and boundary streams still use
+physical enthalpy. The origin may vary spatially but never changes during
+the transient. Steady HEM and single-phase coordinates are unchanged.
+
+Constitutive-definition errors must also be small compared with the
+per-step fluxes: density-based postprocessing differences these inventories
+and then differences reconstructed flows again for momentum. Transient
+HEM therefore normalizes mass and reference-energy definition residuals
+by `mdot_ref*dt` and `mdot_ref*h_ref*dt`, respectively, using the current
+PETSc timestep. This intentionally tightens their rate consistency relative
+to the previous fixed density scales. Balance residual scales, SNES/TS
+tolerances and the `1e-7` physical conservation/momentum limits are unchanged.
+There is no per-step projection, custom derivative formula or tolerance
+relaxation; PETSc's colored finite-difference Jacobian sees the same
+transformed residual as the nonlinear solve.
 
 For example, the following case starts from 0.764 MJ/kg and cools only the
-upper branch after 0.2 s. Strict fixed-step runs failed with PETSc 3.22.5.
+upper branch after 0.2 s. It previously failed at the unforced first step
+with PETSc 3.22.5, but now completes through 1.2 s in both flow directions
+and element orientations, with the original strict tolerances.
 The command uses the current rejection-option spelling; older PETSc
 releases also need their supported equivalent configured to zero.
-This is a diagnostic reproducer, not a passing regression:
+Capture is opt-in and overwrites the binary snapshot at each monitored
+Newton iterate, leaving the final iterate on success or the last monitored
+iterate on failure:
 
 ```sh
-mesh=$(mktemp /tmp/feenox-condensation-XXXXXX.msh)
-trap 'rm -f "$mesh"' EXIT
+mesh=hem-step.msh
+snapshot=hem-step.petsc
 gmsh -v 0 -1 -setnumber N 8 tests/thermal-hydraulics-hem-parallel.geo -o "$mesh"
-./feenox tests/thermal-hydraulics-hem-parallel-transient.fee "$mesh" \
+./src/feenox tests/thermal-hydraulics-hem-parallel-transient.fee "$mesh" \
   1 1 7.64e5 1 '(0-4e6)' 0 0 0 0 inlet outlet 1.2 8 0.04 0.04 \
   --ts_type=beuler --ts_adapt_type=none --ts_max_step_rejections=0 \
   --snes_linesearch_max_it=10 --snes_max_it=200 \
-  --snes_monitor_short --snes_converged_reason
+  --thermal_hydraulics_snapshot="$snapshot"
+
+./src/feenox tests/thermal-hydraulics-hem-parallel-transient.fee "$mesh" \
+  1 1 7.64e5 1 '(0-4e6)' 0 0 0 0 inlet outlet 1.2 8 0.04 0.04 \
+  --thermal_hydraulics_replay="$snapshot" --snes_max_it=0 > hem-step.txt
 ```
 
-Resolve this nonlinear-convergence gap before enabling phase-crossing
-network refinement regressions. Later low-quality flow oscillations,
-phase-crossing tee refinement and independent benchmark validation also
-remain unverified.
+Replay is a residual diagnostic, not restart: it skips nonlinear iteration
+and time integration, checks the captured geometry, coefficients and boundary
+conditions against the supplied model at the saved time, and exits after
+reporting. Keep the same input arguments, mesh numbering and PETSc build.
+Changing solver tolerances does not affect replay. A nonzero difference
+between saved and replayed residuals is an error, not a successful diagnostic.
+
+Snapshots retain the previous and older accepted states, the initial Newton
+state and its exact TS derivative, the current iterate and its exact TS
+derivative, the saved residual, time information and reference scales.
+Format 4 also retains each fixed enthalpy origin and identifies the
+timestep-based definition normalization. Replay remains compatible with
+format 2 (absolute energy) and format 3 (reference energy with the older
+definition scales); it restores the corresponding residual coordinates.
+Capture currently requires serial HEM, backward Euler and no heat structures
+or merged nodes. Momentum reconstruction additionally requires open chains
+between endpoints/junctions, at least two elements per chain and consistent
+element orientation within each chain; replay explicitly rejects unsupported
+single-element legs or closed degree-two loops.
+
+The report contains:
+
+ * `TH_REPLAY`: saved time, previous time, timestep, Newton iteration,
+   residual L2 norm and exact replay mismatch.
+ * `TH_BLOCK`: count, scaled L2/L-infinity norms, worst scaled row and
+   physical L-infinity norm for mass, pressure boundary conditions, energy,
+   momentum, mass definition and stored-energy definition. Physical units are
+   kg/s, Pa, W, Pa, kg and J, respectively.
+ * `TH_ROW`: signed scaled and physical residuals with zero-based row,
+   node/pipe index and coordinates (the first endpoint for a pipe).
+   `TH_STATE` and `TH_PIPE` identify local thermodynamic states and exact
+   transient derivatives. `TH_STATE` reports physical `Udot`, stored `Edot`
+   and `h_origin`; the energy-definition block is for `E`. Both initial and
+   current Newton states are reported.
+ * `TH_MOMENTUM_PIPE` and `TH_MOMENTUM`: direct momentum residuals versus
+   those obtained by reconstructing pipe flows from nodal means and density
+   accumulation, using the same production momentum residual.
+ * `TH_DERIVATIVE`: difference between simple backward differences and
+   the exact captured TS derivative. Floating-point operation ordering can
+   make this nonzero even when residual replay is exact.
+
+With PETSc 3.22.5, the pre-fix captured failure is at **0.04 s**, iteration 200,
+before the source changes at 0.2 s. Replay mismatch is exactly zero and the
+scaled residual L2 norm is `2.3054e-11`. The energy block dominates
+(`2.2879e-11` L2, `8.5206e-9` W physical maximum at node 33).
+The initial Newton state has zero mass and energy residuals, but tiny
+nonzero momentum and conserved-definition residuals. After iteration,
+small state changes introduce transient derivative/cancellation noise.
+Initial mass/energy definition errors reach `2.2249e-13` kg and
+`1.7008e-7` J. At node 33 of the failed iterate, `Udot=7.1153e-7` W and
+`h*Mdot=7.0028e-7` W compete with only `2.7274e-9` W from advection/sources.
+Exact startup inventory reconstruction removes this failure without a
+Jacobian or integrator change. It does not remove all floating-point
+derivative noise or establish convergence of every phase-crossing case.
+
+The direct and reconstructed sums of absolute momentum residuals are
+`1.2740e-8` Pa and `3.9348e-8` Pa. Both remain well below the fixture's
+`1e-7` normalized limit after division by 2000 Pa. Thus this particular
+failure is not explained by a discrepancy in the fixture's flow
+reconstruction.
+
+After the startup-only fix, the complete forward cooling run had maximum normalized
+mass/energy and junction inventory errors below `5e-13`; its summed
+segment-momentum error is `5.27e-11`, below the unchanged `1e-7` limit.
+The upper-branch midpoint, rejoin and outlet all reach liquid by 1.2 s.
+
+Focused capture/replay checks, including reversed flow, unchanged normal
+output, model mismatch, unsupported integrator and a deliberately failed
+Newton solve, can be run with the following command. The same script checks
+spatially varying origins, a BDF smoke case, unforced startup, the six former
+condensation failures and coarse-mesh boiling momentum consistency in both
+flow directions/orientations:
+
+```sh
+sh src/pdes/thermal_hydraulics/tests/snapshot.sh
+```
+
+On older PETSc builds, configure their supported step-rejection equivalent
+to zero when running these fixed-step tests.
+
+#### Independent phase-crossing recheck
+
+The reference-energy and rate-consistent-definition recheck passes all
+64 fixed-step cases with PETSc 3.22.5. The complete matrix is enabled in
+`tests/thermal_hydraulics.sh`. Each transition has 16 cases: both flow directions/element
+orientations, four timesteps (0.04, 0.02, 0.01 and 0.005 s) at `N=8`,
+and four meshes (`N=2,4,8,16`) at 0.005 s. Time and mesh refinement
+are independent; the common `N=8`, 0.005 s case is run on both axes.
+All runs retain the fixture's `snes_atol=snes_rtol=1e-12`,
+`snes_stol=1e-14`, disabled step rejection, ten line-search iterations
+and a 200-iteration Newton budget. No tolerance workaround is used.
+
+| Transition | Initial h (MJ/kg) | Upper source (MW/m^3) | End time (s) | Completed / 16 |
+|:-----------|-----------------:|---------------------:|-------------:|---------------:|
+| Liquid to mixture | 0.760 | +10 | 1.0 | 16 |
+| Mixture to liquid | 0.764 | -4 | 1.2 | 16 |
+| Mixture to vapor | 2.76 | +10 | 1.0 | 16 |
+| Vapor to mixture | 2.79 | -10 | 1.0 | 16 |
+
+All 64 cases pass the unchanged `1e-7` startup, mass/energy,
+junction inventory, segment momentum and path checks, the `1e-8` relative
+timestep check, the phase endpoints and the flow/storage/inertia response
+checks.
+
+For all four transitions, enthalpy histories at the fixed
+upper midpoint, physical rejoin and physical outlet also pass refinement
+and phase-arrival checks in both directions. Histories are sampled every
+0.04 s. Successive-grid corrections use the time-mean absolute difference
+with trapezoidal endpoint weights, not a possibly cancelling final-time
+difference. The two successive correction ratios for each signal lie in
+`[0.35,0.85]`. Observed ranges over both directions and all three signals are:
+
+| Transition | Time correction ratios | Mesh correction ratios |
+|:-----------|:-----------------------|:-----------------------|
+| Liquid to mixture | 0.455--0.552 | 0.453--0.742 |
+| Mixture to liquid | 0.501--0.634 | 0.613--0.809 |
+| Mixture to vapor | 0.517--0.547 | 0.492--0.525 |
+| Vapor to mixture | 0.525--0.554 | 0.512--0.611 |
+
+The last mean/final corrections stay below 1000/500 J/kg on the time axis
+and 2500/4000 J/kg on the mesh axis. Each signal reaches its target phase
+after forcing begins and before the end time, changes enthalpy in the
+expected direction by more than 1000 J/kg, and has a finest-pair arrival-time
+change no greater than 0.12 s. These results concern enthalpy transport and
+phase arrival, not convergence of the oscillatory low-quality flow histories.
+
+The startup-only formulation had completed 58 of these 64 cases.
+Condensation still exhausted Newton iterations at `N=8`, dt=0.02 and
+0.01 s, and at `N=16`, dt=0.005 s, in both directions. Startup consistency
+alone was insufficient for subsequent unforced steps or finer grids.
+Two historical frozen failures remain exactly replayable:
+
+| N | dt (s) | Failure time (s) | Scaled energy L2 | Maximum energy residual (W) |
+|--:|-------:|-----------------:|-----------------:|----------------------------:|
+| 8 | 0.02 | 0.06 | `3.5870e-11` | `1.0796e-8` |
+| 16 | 0.005 | 0.375 | `1.3813e-10` | `3.0243e-8` |
+
+The first occurs before cooling; the second occurs after cooling starts.
+Both stop at iteration 200 with zero replay mismatch. Their direct and
+reconstructed momentum sums, divided by the fixture's 2000 Pa reference,
+remain below `1e-7`. The saved TS derivative differs from simple backward
+differences by up to `1.21e-8` and `2.79e-8`, respectively; this diagnoses
+precision sensitivity but is not by itself a complete cause. Reordering
+the backward difference alone did not resolve convergence. Fixed
+reference-energy coordinates removed those Newton stalls, but the
+coarse-boiling momentum check then exposed definition errors amplified by
+density/flow differencing. Timestep-based definition normalization resolves
+that coupled error without changing the physical limit.
+
+To capture the now-passing `N=8`, dt=0.02 s condensation trajectory, use
+the mesh from the preceding example:
+
+```sh
+./src/feenox tests/thermal-hydraulics-hem-parallel-transient.fee "$mesh" \
+  1 1 7.64e5 1 '(0-4e6)' 0 0 0 0 inlet outlet 1.2 8 0.02 0.04 \
+  --ts_type=beuler --ts_adapt_type=none --ts_max_step_rejections=0 \
+  --snes_linesearch_max_it=10 --snes_max_it=200 \
+  --thermal_hydraulics_snapshot=hem-step-002.petsc
+```
+
+After completion, replay with the same input arguments and
+`--thermal_hydraulics_replay=hem-step-002.petsc`. The final snapshot at 1.2 s
+replays with exactly zero residual mismatch. Its maximum energy-definition
+error is `1.16e-10` J and the physical energy residual maximum is
+`3.34e-9` W. The direct and reconstructed momentum sums are
+`9.89e-9` Pa and `3.02e-7` Pa, both below the unchanged normalized limit
+after division by 2000 Pa. Existing properties, RELAP, transient tee and
+smooth-mixture network refinement checks also pass. Low-quality flow
+convergence, phase-crossing tee refinement and independent benchmark
+validation remain open.
 
 ### Thermodynamic property verification
 

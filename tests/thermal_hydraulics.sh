@@ -701,6 +701,144 @@ done
 rm -f "${network_mesh}"
 trap - EXIT HUP INT TERM
 
+checkhemphaseoutput() {
+  awk -v endtime="${phase_end}" '
+    function abs(x) {return x<0 ? -x : x}
+    function numeric(x) {return x ~ /^[+-]?([0-9]+[.]?[0-9]*|[.][0-9]+)([eE][+-]?[0-9]+)?$/}
+    {for(i=1;i<=NF;i++) if(!numeric($i)) bad=1}
+    NF==10 {
+      if(abs($1-0.04*samples)>1e-9) bad=1
+      for(i=5;i<=7;i++) if($i<0 || $i>1) bad=1
+      samples++
+      print
+      next
+    }
+    NF==8 {
+      balances++
+      if(balances==1) {
+        for(i=1;i<=7;i++) if($i<0 || $i>1e-7) bad=1
+        if($8<0 || $8>1e-8) bad=1
+      } else {
+        if(!($1>0 && $3>0 && $3<1) || abs($2-0.5)>1e-7 ||
+           $4<0.001 || $5<0.01 || $6<1e-3 || $7<0.001 || $8<1e-4) bad=1
+      }
+      next
+    }
+    NF==6 {
+      responses++
+      for(i=1;i<=3;i++) if($i<=0) bad=1
+      next
+    }
+    {bad=1}
+    END {exit(bad || balances!=2 || responses!=1 || abs((samples-1)*0.04-endtime)>1e-9)}
+  '
+}
+checkhemphasehistories() {
+  awk -v axis="${axis}" -v endtime="${phase_end}" \
+    -v initial="${phase_initial}" -v final="${phase_final}" -v change="${expected_change}" '
+    function abs(x) {return x<0 ? -x : x}
+    function phase(q,p) {return p==2 ? q>0 && q<1 : q==p}
+    {
+      level=$1
+      if(NF!=11 || level<1 || level>4 || level!=int(level)) bad=1
+      k=count[level]++
+      if(abs($2-0.04*k)>1e-9) bad=1
+      for(j=3;j<=11;j++) v[level,k,j]=$j
+    }
+    END {
+      samples=int(endtime/0.04+0.5)+1
+      for(i=1;i<=4;i++) if(count[i]!=samples) bad=1
+      if(bad) {print "HEM phase-front history shape error"; exit 1}
+      for(j=3;j<=5;j++) {
+        for(i=1;i<=3;i++) {
+          error[i]=0
+          for(k=0;k<samples;k++)
+            error[i]+=abs(v[i+1,k,j]-v[i,k,j])*(k==0 || k==samples-1 ? 0.5 : 1)
+          error[i]/=samples-1
+        }
+        for(i=1;i<=2;i++) {
+          ratio=error[i]==0 ? 0 : error[i+1]/error[i]
+          if(ratio<0.35 || ratio>0.85) bad=1
+          printf "  signal %d: correction ratio %.6g\n",j-2,ratio
+        }
+        limit=axis=="time" ? 1000 : 2500
+        last_limit=axis=="time" ? 500 : 4000
+        last_change=abs(v[4,samples-1,j]-v[3,samples-1,j])
+        if(error[3]>limit || last_change>last_limit) {
+          printf "  signal %d: excessive last mean/final correction %.6g %.6g\n",j-2,error[3],last_change
+          bad=1
+        }
+      }
+      for(j=3;j<=5;j++) {
+        for(i=1;i<=4;i++) {
+          if(!phase(v[i,0,j+3],initial) || !phase(v[i,samples-1,j+3],final) ||
+             change*(v[i,samples-1,j]-v[i,0,j])<=1000) {
+            printf "  phase %d level %d: unexpected initial/final quality %.6g %.6g\n",j-2,i,v[i,0,j+3],v[i,samples-1,j+3]
+            bad=1
+          }
+          for(k=0;k<samples;k++)
+            if(!arrival[i,j] && phase(v[i,k,j+3],final)) arrival[i,j]=0.04*k
+          if(arrival[i,j]<=0.2 || arrival[i,j]>=endtime) bad=1
+        }
+        if(abs(arrival[4,j]-arrival[3,j])>0.12+1e-9) {
+          printf "  phase %d: excessive last arrival change %.6g %.6g\n",j-2,arrival[3,j],arrival[4,j]
+          bad=1
+        }
+      }
+      if(bad) {print "HEM phase-front " axis "-refinement failure"; exit 1}
+    }
+  '
+}
+phase_mesh=$(mktemp "${TMPDIR:-/tmp}/feenox-hem-network-phase-XXXXXX.msh") || exit $?
+trap 'rm -f "${phase_mesh}"' EXIT
+trap 'exit 1' HUP INT TERM
+for configuration in "1 1 0 inlet outlet" "(0-1) (0-1) 1 outlet inlet"; do
+  set -- ${configuration}
+  network_orientation=$1
+  network_direction=$2
+  reversed=$3
+  entering=$4
+  leaving=$5
+  for physical in "7.6e5 1e7 1 0 2 1" "7.64e5 (0-4e6) 1.2 2 0 -1" \
+                  "2.76e6 1e7 1 2 1 1" "2.79e6 (0-1e7) 1 1 2 -1"; do
+    set -- ${physical}
+    phase_base=$1
+    phase_heat=$2
+    phase_end=$3
+    phase_initial=$4
+    phase_final=$5
+    expected_change=$6
+    for axis in time mesh; do
+      echo "Checking HEM network phase-front ${axis} refinement: ${configuration} ${physical}"
+      histories=$(
+        for level in 1 2 3 4; do
+          if [ "${axis}" = time ]; then
+            cells=8
+            timestep=$(awk -v n="${level}" 'BEGIN {print 0.04/2^(n-1)}')
+          else
+            cells=$(awk -v n="${level}" 'BEGIN {print 2^n}')
+            timestep=0.005
+          fi
+          gmsh -v 0 -1 -setnumber N "${cells}" -setnumber Orientation "${reversed}" \
+            "${dir}/thermal-hydraulics-hem-parallel.geo" -o "${phase_mesh}" || exit $?
+          echo "  N=${cells} dt=${timestep}" >&2
+          result=$(${feenox} "${dir}/thermal-hydraulics-hem-parallel-transient.fee" \
+            "${phase_mesh}" "${network_orientation}" "${network_direction}" "${phase_base}" \
+            1 "${phase_heat}" 0 0 0 0 "${entering}" "${leaving}" "${phase_end}" \
+            "${cells}" "${timestep}" 0.04 --ts_type=beuler --ts_adapt_type=none \
+            --ts_max_step_rejections=0 --snes_linesearch_max_it=10 --snes_max_it=200) || exit $?
+          history=$(printf '%s\n' "${result}" | checkhemphaseoutput) \
+            || { echo "HEM phase-front balance or response error: ${result}" >&2; exit 1; }
+          printf '%s\n' "${history}" | awk -v level="${level}" '{print level, $0}'
+        done
+      ) || exit $?
+      printf '%s\n' "${histories}" | checkhemphasehistories || exit 1
+    done
+  done
+done
+rm -f "${phase_mesh}"
+trap - EXIT HUP INT TERM
+
 checkhemrefinement() {
   echo "Checking HEM mesh refinement: $*"
   levels=$(

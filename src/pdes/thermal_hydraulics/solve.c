@@ -43,7 +43,7 @@
    row 2j+1:   energy balance at node j (non-conservative enthalpy form)
    row 2N+k:   momentum balance along pipe k
    row 2N+K+j: M_j = V_j rho(p_j,T_j)
-   row 3N+K+j: U_j = V_j (rho h - p)(p_j,T_j) + junction kinetic energy
+   row 3N+K+j: E_j = U_j - h_origin_j M_j (h_origin is zero outside HEM transients)
 */
 
 #define TH_P(j)      (2*(j))
@@ -53,7 +53,7 @@
 #define TH_ENERGY(j) (3*thermal_hydraulics.n_nodes + thermal_hydraulics.n_pipes + (j))
 #define TH_SOLID(hs,j,i) ((hs)->offset + (j)*(hs)->nr + (i))
 
-// scales of the residuals of the conserved-variable definitions
+// reference densities for steady/default inventory definitions
 #define TH_RHO_REF   1e3
 #define TH_RHOU_REF  1e9
 
@@ -68,6 +68,7 @@ static int thermal_hydraulics_initial_guess(PetscScalar *x);
 static int thermal_hydraulics_branch_flow_guess(PetscScalar *x);
 static int thermal_hydraulics_fill_jacobian_pattern(Mat J);
 static int thermal_hydraulics_conserved_from_state(PetscScalar *x);
+static void thermal_hydraulics_inventory_scales(th_node_t *node, double *mass, double *energy);
 static int thermal_hydraulics_property_defined(distribution_t *property, int group);
 static double thermal_hydraulics_wall_coefficient(th_pipe_t *pipe, double p, double T, double mdot);
 static int thermal_hydraulics_init_heat_structure(th_heat_structure_t *hs);
@@ -82,6 +83,18 @@ static int thermal_hydraulics_residual_arrays(const PetscScalar *x, const PetscS
 static int thermal_hydraulics_state(const PetscScalar *x, size_t j, th_hem_state_t *state);
 static int thermal_hydraulics_liquid_state(double p, double T, th_state_t *state);
 static int thermal_hydraulics_hem_scope(void);
+typedef struct {
+  TS ts;
+  char path[PETSC_MAX_PATH_LEN];
+  Vec older, previous, initial, initial_dot;
+  PetscReal previous_time, previous_dt;
+  PetscInt iteration;
+} th_snapshot_t;
+static th_snapshot_t *thermal_hydraulics_snapshot_active;
+static int thermal_hydraulics_snapshot_write(th_snapshot_t *snapshot, double t, Vec x, Vec x_dot, Vec r);
+static int thermal_hydraulics_snapshot_replay(const char *path);
+static PetscErrorCode thermal_hydraulics_snapshot_monitor(SNES snes, PetscInt iteration, PetscReal norm, void *ctx);
+static PetscErrorCode thermal_hydraulics_snapshot_destroy(void **ctx);
 #endif
 
 // the heat structures need the pipes and add unknowns to the global vector,
@@ -119,6 +132,13 @@ int feenox_problem_solve_pre_thermal_hydraulics(void) {
     petsc_call(VecRestoreArray(feenox.pde.phi, &x));
     feenox_call(error);
     thermal_hydraulics.guessed = 1;
+  }
+  char replay[PETSC_MAX_PATH_LEN];
+  PetscBool replay_given = PETSC_FALSE;
+  petsc_call(PetscOptionsGetString(NULL, NULL, "-thermal_hydraulics_replay", replay, sizeof(replay), &replay_given));
+  if (replay_given) {
+    feenox_call(thermal_hydraulics_snapshot_replay(replay));
+    feenox_polite_exit(EXIT_SUCCESS);
   }
 #endif
   return FEENOX_OK;
@@ -210,7 +230,18 @@ int feenox_problem_initial_condition_thermal_hydraulics(Vec phi, int *given) {
   return error;
 }
 
-// mass and internal energy consistent with the nodal state
+static void thermal_hydraulics_inventory_scales(th_node_t *node, double *mass, double *energy) {
+  if (thermal_hydraulics.conserved_dt > 0) {
+    // Definition errors become rates when differenced; scale them with the balances.
+    *mass = thermal_hydraulics.mdot_ref*thermal_hydraulics.conserved_dt;
+    *energy = *mass*thermal_hydraulics.h_ref;
+  } else {
+    *mass = node->V*TH_RHO_REF;
+    *energy = node->V*TH_RHOU_REF;
+  }
+}
+
+// mass and reference internal energy consistent with the nodal state
 static int thermal_hydraulics_conserved_from_state(PetscScalar *x) {
   for (size_t j = 0; j < thermal_hydraulics.n_nodes; j++) {
     th_node_t *node = &thermal_hydraulics.nodes[j];
@@ -223,7 +254,7 @@ static int thermal_hydraulics_conserved_from_state(PetscScalar *x) {
     feenox_call(thermal_hydraulics_state(x, j, &evaluated));
     th_state_t state = evaluated.state;
     x[TH_MASS(j)] = node->V*state.rho;
-    x[TH_ENERGY(j)] = node->V*(state.rho*state.h - state.p) +
+    x[TH_ENERGY(j)] = node->V*(state.rho*(state.h-node->h_origin) - state.p) +
                       thermal_hydraulics_junction_kinetic_energy(j, x, state.rho);
   }
   return FEENOX_OK;
@@ -240,6 +271,22 @@ int feenox_problem_setup_snes_thermal_hydraulics(SNES snes) {
 #else
     petsc_call(SNESLineSearchSetType(ls, SNESLINESEARCHSECANT));
 #endif
+  }
+  if (feenox.pde.ts != NULL) {
+    char path[PETSC_MAX_PATH_LEN];
+    PetscBool given = PETSC_FALSE;
+    petsc_call(PetscOptionsGetString(NULL, NULL, "-thermal_hydraulics_snapshot", path, sizeof(path), &given));
+    if (given) {
+      if (!thermal_hydraulics.hem || feenox.mpi_size != 1 || thermal_hydraulics.n_solid_unknowns != 0 || path[0] == '\0') {
+        feenox_push_error_message("thermal-hydraulics snapshots require serial HEM without heat structures and a nonempty path");
+        return FEENOX_ERROR;
+      }
+      th_snapshot_t *snapshot = NULL;
+      feenox_check_alloc(snapshot = calloc(1, sizeof(*snapshot)));
+      snapshot->ts = feenox.pde.ts;
+      snprintf(snapshot->path, sizeof(snapshot->path), "%s", path);
+      petsc_call(SNESMonitorSet(snes, thermal_hydraulics_snapshot_monitor, snapshot, thermal_hydraulics_snapshot_destroy));
+    }
   }
   return FEENOX_OK;
 }
@@ -377,6 +424,18 @@ int thermal_hydraulics_set_tolerances(TS ts) {
 // backward euler (it damps the acoustic waves) with iteration-based step
 // control unless asked otherwise
 int feenox_problem_setup_ts_thermal_hydraulics(TS ts) {
+  if (thermal_hydraulics.hem) {
+    // The steady solve satisfies M/U definitions only to its algebraic tolerance.
+    // Do not turn those errors into artificial storage changes on the first step.
+    PetscScalar *x = NULL;
+    petsc_call(VecGetArray(feenox.pde.phi, &x));
+    for (size_t j = 0; j < thermal_hydraulics.n_nodes; j++) {
+      thermal_hydraulics.nodes[j].h_origin = x[TH_STATE(j)];
+    }
+    int error = thermal_hydraulics_conserved_from_state(x);
+    petsc_call(VecRestoreArray(feenox.pde.phi, &x));
+    feenox_call(error);
+  }
   if (feenox.pde.ts_type == NULL) {
     petsc_call(TSSetType(ts, TSBEULER));
   }
@@ -2060,6 +2119,15 @@ int feenox_problem_residual_thermal_hydraulics(double t, Vec X, Vec X_dot, Vec R
   if (t != thermal_hydraulics.t_properties) {
     feenox_call(thermal_hydraulics_update());
   }
+  if (thermal_hydraulics.hem && X_dot != NULL && feenox.pde.ts != NULL) {
+    PetscReal dt;
+    petsc_call(TSGetTimeStep(feenox.pde.ts, &dt));
+    if (!isfinite(dt) || dt <= 0) {
+      feenox_push_error_message("HEM inventory normalization requires a finite positive timestep");
+      return FEENOX_ERROR;
+    }
+    thermal_hydraulics.conserved_dt = dt;
+  }
   
   const PetscScalar *x = NULL;
   const PetscScalar *x_dot = NULL;
@@ -2077,8 +2145,456 @@ int feenox_problem_residual_thermal_hydraulics(double t, Vec X, Vec X_dot, Vec R
     petsc_call(VecRestoreArrayRead(X_dot, &x_dot));
   }
   petsc_call(VecRestoreArrayRead(X, &x));
+  if (error == FEENOX_OK && !*domain_error && X_dot != NULL && thermal_hydraulics_snapshot_active != NULL) {
+    feenox_call(thermal_hydraulics_snapshot_write(thermal_hydraulics_snapshot_active, t, X, X_dot, R));
+  }
   
   return error;
+}
+
+static PetscErrorCode thermal_hydraulics_snapshot_destroy(void **ctx) {
+  th_snapshot_t *snapshot = *ctx;
+  petsc_call(VecDestroy(&snapshot->previous));
+  petsc_call(VecDestroy(&snapshot->older));
+  petsc_call(VecDestroy(&snapshot->initial));
+  petsc_call(VecDestroy(&snapshot->initial_dot));
+  free(snapshot);
+  *ctx = NULL;
+  return PETSC_SUCCESS;
+}
+
+static PetscErrorCode thermal_hydraulics_snapshot_monitor(SNES snes, PetscInt iteration, PetscReal norm, void *ctx) {
+  th_snapshot_t *snapshot = ctx;
+  PetscBool beuler = PETSC_FALSE;
+  petsc_call(PetscObjectTypeCompare((PetscObject)snapshot->ts, TSBEULER, &beuler));
+  if (!beuler) {
+    feenox_push_error_message("thermal-hydraulics snapshot capture currently requires --ts_type=beuler");
+    return FEENOX_ERROR;
+  }
+  Vec x, previous, r;
+  PetscReal previous_time;
+  petsc_call(SNESGetSolution(snes, &x));
+  petsc_call(TSGetSolution(snapshot->ts, &previous));
+  petsc_call(TSGetTime(snapshot->ts, &previous_time));
+  if (snapshot->initial == NULL) {
+    petsc_call(VecDuplicate(x, &snapshot->older));
+    petsc_call(VecDuplicate(x, &snapshot->previous));
+    petsc_call(VecDuplicate(x, &snapshot->initial));
+    petsc_call(VecDuplicate(x, &snapshot->initial_dot));
+    petsc_call(VecCopy(previous, snapshot->previous));
+    petsc_call(VecCopy(previous, snapshot->older));
+    snapshot->previous_time = previous_time;
+  }
+  snapshot->iteration = iteration;
+  if (iteration == 0) {
+    if (previous_time > snapshot->previous_time) {
+      petsc_call(VecCopy(snapshot->previous, snapshot->older));
+      snapshot->previous_dt = previous_time-snapshot->previous_time;
+      snapshot->previous_time = previous_time;
+    }
+    petsc_call(VecCopy(previous, snapshot->previous));
+    petsc_call(VecCopy(x, snapshot->initial));
+  }
+  petsc_call(VecDuplicate(x, &r));
+  // Re-evaluate the accepted Newton iterate, not the last finite-difference or line-search trial.
+  thermal_hydraulics_snapshot_active = snapshot;
+  PetscErrorCode error = SNESComputeFunction(snes, x, r);
+  thermal_hydraulics_snapshot_active = NULL;
+  petsc_call(VecDestroy(&r));
+  return error;
+}
+
+static int thermal_hydraulics_snapshot_model(Vec *model, int version) {
+  for (size_t j = 0; j < thermal_hydraulics.n_nodes; j++) {
+    if (thermal_hydraulics.nodes[j].alias != j) {
+      feenox_push_error_message("thermal-hydraulics snapshots do not support merged nodes");
+      return FEENOX_ERROR;
+    }
+  }
+  PetscInt size = 3 + (version == 2 ? 19 : 20)*thermal_hydraulics.n_nodes + 12*thermal_hydraulics.n_pipes;
+  petsc_call(VecCreateSeq(PETSC_COMM_SELF, size, model));
+  PetscScalar *v = NULL;
+  petsc_call(VecGetArray(*model, &v));
+  PetscInt n = 0;
+  for (int d = 0; d < 3; d++) v[n++] = feenox_var_value(thermal_hydraulics.g[d]);
+  for (size_t j = 0; j < thermal_hydraulics.n_nodes; j++) {
+    th_node_t *node = &thermal_hydraulics.nodes[j];
+    for (int d = 0; d < 3; d++) v[n++] = feenox.pde.mesh->node[j].x[d];
+    v[n++] = node->V; v[n++] = node->Q; v[n++] = node->A;
+    v[n++] = node->has_p; v[n++] = node->p_bc;
+    v[n++] = node->has_T; v[n++] = node->T_bc;
+    v[n++] = node->has_rho; v[n++] = node->rho_bc;
+    v[n++] = node->has_h; v[n++] = node->h_bc;
+    v[n++] = node->has_v; v[n++] = node->v_bc;
+    v[n++] = node->has_mdot; v[n++] = node->mdot_bc;
+    v[n++] = node->alias;
+  }
+  for (size_t k = 0; k < thermal_hydraulics.n_pipes; k++) {
+    th_pipe_t *pipe = &thermal_hydraulics.pipes[k];
+    v[n++] = pipe->a; v[n++] = pipe->b;
+    v[n++] = pipe->L; v[n++] = pipe->A; v[n++] = pipe->D_h; v[n++] = pipe->f;
+    for (int d = 0; d < 3; d++) v[n++] = pipe->dx[d];
+    v[n++] = pipe->P_h; v[n++] = pipe->q_wall; v[n++] = pipe->f_given;
+  }
+  if (version >= 3) {
+    for (size_t j = 0; j < thermal_hydraulics.n_nodes; j++) v[n++] = thermal_hydraulics.nodes[j].h_origin;
+  }
+  petsc_call(VecRestoreArray(*model, &v));
+  return FEENOX_OK;
+}
+
+static int thermal_hydraulics_snapshot_write(th_snapshot_t *snapshot, double t, Vec x, Vec x_dot, Vec r) {
+  Vec metadata, model;
+  PetscReal previous_time, dt;
+  petsc_call(TSGetTime(snapshot->ts, &previous_time));
+  petsc_call(TSGetTimeStep(snapshot->ts, &dt));
+  if (snapshot->iteration == 0) {
+    petsc_call(VecCopy(x_dot, snapshot->initial_dot));
+  }
+  petsc_call(VecCreateSeq(PETSC_COMM_SELF, 12, &metadata));
+  PetscScalar *m = NULL;
+  petsc_call(VecGetArray(metadata, &m));
+  m[0] = 4; m[1] = thermal_hydraulics.n_nodes; m[2] = thermal_hydraulics.n_pipes;
+  m[3] = feenox.pde.size_global; m[4] = t; m[5] = previous_time; m[6] = dt;
+  m[7] = snapshot->iteration;
+  m[8] = thermal_hydraulics.p_ref; m[9] = thermal_hydraulics.mdot_ref; m[10] = thermal_hydraulics.h_ref;
+  m[11] = snapshot->previous_dt;
+  petsc_call(VecRestoreArray(metadata, &m));
+  feenox_call(thermal_hydraulics_snapshot_model(&model, 4));
+  PetscViewer viewer;
+  petsc_call(PetscViewerBinaryOpen(PETSC_COMM_SELF, snapshot->path, FILE_MODE_WRITE, &viewer));
+  petsc_call(PetscViewerBinarySetSkipInfo(viewer, PETSC_TRUE));
+  Vec vectors[] = {metadata, model, snapshot->previous, snapshot->initial, snapshot->initial_dot, x, x_dot, r, snapshot->older};
+  for (size_t i = 0; i < sizeof(vectors)/sizeof(vectors[0]); i++) {
+    petsc_call(VecView(vectors[i], viewer));
+  }
+  petsc_call(PetscViewerDestroy(&viewer));
+  petsc_call(VecDestroy(&metadata));
+  petsc_call(VecDestroy(&model));
+  return FEENOX_OK;
+}
+
+static int thermal_hydraulics_snapshot_report(const char *label, Vec X, Vec X_dot, Vec R) {
+  const PetscScalar *x, *x_dot, *r;
+  petsc_call(VecGetArrayRead(X, &x));
+  petsc_call(VecGetArrayRead(X_dot, &x_dot));
+  petsc_call(VecGetArrayRead(R, &r));
+  const char *names[] = {"mass", "pressure_bc", "energy", "momentum", "mass_definition", "energy_definition"};
+  const char *units[] = {"kg/s", "Pa", "W", "Pa", "kg", "J"};
+  double squares[6] = {0}, maxima[6] = {0}, physical[6] = {0};
+  PetscInt rows[6] = {-1,-1,-1,-1,-1,-1}, counts[6] = {0};
+  for (PetscInt row = 0; row < feenox.pde.size_global; row++) {
+    size_t j = 0;
+    int block;
+    double scale;
+    if (row < 2*thermal_hydraulics.n_nodes) {
+      j = row/2;
+      block = row%2 ? 2 : (thermal_hydraulics.nodes[j].has_p ? 1 : 0);
+      scale = block == 2 ? thermal_hydraulics.mdot_ref*thermal_hydraulics.h_ref :
+              (block == 1 ? thermal_hydraulics.p_ref : thermal_hydraulics.mdot_ref);
+    } else if (row < TH_MASS(0)) {
+      block = 3; scale = thermal_hydraulics.p_ref;
+    } else if (row < TH_ENERGY(0)) {
+      j = row-TH_MASS(0); block = 4;
+      double energy_scale;
+      thermal_hydraulics_inventory_scales(&thermal_hydraulics.nodes[j], &scale, &energy_scale);
+    } else {
+      j = row-TH_ENERGY(0); block = 5;
+      double mass_scale;
+      thermal_hydraulics_inventory_scales(&thermal_hydraulics.nodes[j], &mass_scale, &scale);
+    }
+    double value = fabs(r[row]);
+    counts[block]++;
+    squares[block] += value*value;
+    if (rows[block] < 0 || value > maxima[block]) {
+      maxima[block] = value; rows[block] = row;
+    }
+    physical[block] = fmax(physical[block], value*scale);
+    PetscInt entity = block == 3 ? row-TH_MDOT(0) : (PetscInt)j;
+    size_t location = block == 3 ? thermal_hydraulics.pipes[entity].a : j;
+    double *xyz = feenox.pde.mesh->node[location].x;
+    printf("TH_ROW %s %s %" PetscInt_FMT " %" PetscInt_FMT " %.17g %.17g %.17g %.17g %.17g\n",
+           label, names[block], row, entity, xyz[0], xyz[1], xyz[2], (double)r[row], (double)r[row]*scale);
+  }
+  for (int b = 0; b < 6; b++) {
+    printf("TH_BLOCK %s %s count=%" PetscInt_FMT " l2=%.17g linf=%.17g row=%" PetscInt_FMT " physical_linf=%.17g unit=%s\n",
+           label, names[b], counts[b], sqrt(squares[b]), maxima[b], rows[b], physical[b], units[b]);
+  }
+  for (size_t j = 0; j < thermal_hydraulics.n_nodes; j++) {
+    th_hem_state_t state;
+    feenox_call(thermal_hydraulics_state(x, j, &state));
+    double origin = thermal_hydraulics.nodes[j].h_origin;
+    printf("TH_STATE %s %zu p=%.17g h=%.17g rho=%.17g quality=%.17g Mdot=%.17g Udot=%.17g Edot=%.17g h_origin=%.17g\n",
+           label, j, (double)x[TH_P(j)], (double)x[TH_STATE(j)], state.state.rho,
+           state.quality, (double)x_dot[TH_MASS(j)], (double)(x_dot[TH_ENERGY(j)]+origin*x_dot[TH_MASS(j)]),
+           (double)x_dot[TH_ENERGY(j)], origin);
+  }
+  for (size_t k = 0; k < thermal_hydraulics.n_pipes; k++) {
+    printf("TH_PIPE %s %zu a=%zu b=%zu mdot=%.17g mdot_dot=%.17g residual_Pa=%.17g\n",
+           label, k, thermal_hydraulics.pipes[k].a, thermal_hydraulics.pipes[k].b,
+           (double)x[TH_MDOT(k)], (double)x_dot[TH_MDOT(k)], (double)r[TH_MDOT(k)]*thermal_hydraulics.p_ref);
+  }
+  petsc_call(VecRestoreArrayRead(R, &r));
+  petsc_call(VecRestoreArrayRead(X_dot, &x_dot));
+  petsc_call(VecRestoreArrayRead(X, &x));
+  return FEENOX_OK;
+}
+
+static int thermal_hydraulics_snapshot_reconstruct(Vec X, Vec Previous, double dt, Vec reconstructed) {
+  petsc_call(VecCopy(X, reconstructed));
+  const PetscScalar *x, *previous;
+  PetscScalar *out;
+  petsc_call(VecGetArrayRead(X, &x));
+  petsc_call(VecGetArrayRead(Previous, &previous));
+  petsc_call(VecGetArray(reconstructed, &out));
+  size_t K = thermal_hydraulics.n_pipes;
+  size_t *nodes = NULL, *pipes = NULL;
+  int *visited = NULL;
+  feenox_check_alloc(nodes = calloc(K+1, sizeof(*nodes)));
+  feenox_check_alloc(pipes = calloc(K, sizeof(*pipes)));
+  feenox_check_alloc(visited = calloc(K, sizeof(*visited)));
+  for (size_t j = 0; j < thermal_hydraulics.n_nodes; j++) {
+    th_node_t *start = &thermal_hydraulics.nodes[j];
+    if (start->n_pipes == 2) continue;
+    for (size_t p = 0; p < start->n_pipes; p++) {
+      size_t k = start->pipe[p];
+      if (visited[k]) continue;
+      size_t n = 0, node = j;
+      nodes[0] = node;
+      do {
+        visited[k] = 1;
+        pipes[n++] = k;
+        th_pipe_t *pipe = &thermal_hydraulics.pipes[k];
+        node = pipe->a == node ? pipe->b : pipe->a;
+        nodes[n] = node;
+        th_node_t *next = &thermal_hydraulics.nodes[node];
+        if (next->n_pipes != 2) break;
+        k = next->pipe[next->pipe[0] == k ? 1 : 0];
+      } while (n < K);
+      double *a = feenox.pde.mesh->node[nodes[0]].x;
+      double *b = feenox.pde.mesh->node[nodes[n]].x;
+      int reverse = 0;
+      for (int d = 0; d < 3; d++) {
+        if (a[d] != b[d]) {reverse = a[d] > b[d]; break;}
+      }
+      if (reverse) {
+        for (size_t i = 0; i < (n+1)/2; i++) {
+          size_t tmp = nodes[i]; nodes[i] = nodes[n-i]; nodes[n-i] = tmp;
+        }
+        for (size_t i = 0; i < n/2; i++) {
+          size_t tmp = pipes[i]; pipes[i] = pipes[n-1-i]; pipes[n-1-i] = tmp;
+        }
+      }
+      if (n < 2) {
+        feenox_push_error_message("snapshot momentum reconstruction needs at least two elements per junction-to-junction or endpoint leg");
+        return FEENOX_ERROR;
+      }
+      th_pipe_t *first = &thermal_hydraulics.pipes[pipes[0]];
+      int orientation = first->a == nodes[0] ? 1 : -1;
+      for (size_t i = 1; i < n; i++) {
+        th_pipe_t *pipe = &thermal_hydraulics.pipes[pipes[i]];
+        if ((pipe->a == nodes[i] ? 1 : -1) != orientation) {
+          feenox_push_error_message("snapshot momentum reconstruction needs consistently oriented elements within each leg");
+          return FEENOX_ERROR;
+        }
+      }
+      th_hem_state_t current_state, previous_state;
+      feenox_call(thermal_hydraulics_state(x, nodes[1], &current_state));
+      feenox_call(thermal_hydraulics_state(previous, nodes[1], &previous_state));
+      double accumulation = dt > 0 ? thermal_hydraulics.nodes[nodes[1]].V*
+                                     (current_state.state.rho-previous_state.state.rho)/dt : 0;
+      double mean = (x[TH_MDOT(pipes[0])]+x[TH_MDOT(pipes[1])])/2;
+      out[TH_MDOT(pipes[0])] = mean+orientation*accumulation/2;
+      for (size_t i = 1; i < n; i++) {
+        mean = (x[TH_MDOT(pipes[i-1])]+x[TH_MDOT(pipes[i])])/2;
+        out[TH_MDOT(pipes[i])] = 2*mean-out[TH_MDOT(pipes[i-1])];
+      }
+    }
+  }
+  for (size_t k = 0; k < K; k++) {
+    if (!visited[k]) {
+      feenox_push_error_message("snapshot momentum reconstruction does not support loops without endpoints or branching nodes");
+      return FEENOX_ERROR;
+    }
+  }
+  free(visited);
+  free(pipes);
+  free(nodes);
+  petsc_call(VecRestoreArray(reconstructed, &out));
+  petsc_call(VecRestoreArrayRead(Previous, &previous));
+  petsc_call(VecRestoreArrayRead(X, &x));
+  return FEENOX_OK;
+}
+
+static int thermal_hydraulics_snapshot_momentum(Vec X, Vec X_dot, Vec Previous, Vec Older, Vec R, double t, double dt, double previous_dt) {
+  Vec reconstructed, old_reconstructed, reconstructed_dot, reconstructed_r;
+  petsc_call(VecDuplicate(X, &reconstructed));
+  petsc_call(VecDuplicate(X, &old_reconstructed));
+  petsc_call(VecDuplicate(X, &reconstructed_dot));
+  petsc_call(VecDuplicate(X, &reconstructed_r));
+  feenox_call(thermal_hydraulics_snapshot_reconstruct(X, Previous, dt, reconstructed));
+  feenox_call(thermal_hydraulics_snapshot_reconstruct(Previous, Older, previous_dt, old_reconstructed));
+  petsc_call(VecWAXPY(reconstructed_dot, -1, Previous, X));
+  petsc_call(VecScale(reconstructed_dot, 1/dt));
+  petsc_call(VecAXPY(reconstructed_dot, -1, X_dot));
+  PetscReal derivative_difference;
+  petsc_call(VecNorm(reconstructed_dot, NORM_INFINITY, &derivative_difference));
+  printf("TH_DERIVATIVE backward_euler_mismatch_linf=%.17g\n", (double)derivative_difference);
+  petsc_call(VecCopy(X_dot, reconstructed_dot));
+  const PetscScalar *current, *old;
+  PetscScalar *derivative;
+  petsc_call(VecGetArrayRead(reconstructed, &current));
+  petsc_call(VecGetArrayRead(old_reconstructed, &old));
+  petsc_call(VecGetArray(reconstructed_dot, &derivative));
+  for (size_t k = 0; k < thermal_hydraulics.n_pipes; k++) {
+    derivative[TH_MDOT(k)] = (current[TH_MDOT(k)]-old[TH_MDOT(k)])/dt;
+  }
+  petsc_call(VecRestoreArray(reconstructed_dot, &derivative));
+  petsc_call(VecRestoreArrayRead(old_reconstructed, &old));
+  petsc_call(VecRestoreArrayRead(reconstructed, &current));
+  int domain_error = 0;
+  feenox_call(feenox_problem_residual_thermal_hydraulics(t, reconstructed, reconstructed_dot, reconstructed_r, &domain_error));
+  if (domain_error) {
+    feenox_push_error_message("reconstructed snapshot is outside the thermodynamic domain");
+    return FEENOX_ERROR;
+  }
+  const PetscScalar *direct, *estimated;
+  petsc_call(VecGetArrayRead(R, &direct));
+  petsc_call(VecGetArrayRead(reconstructed_r, &estimated));
+  double direct_sum = 0, estimated_sum = 0, difference = 0;
+  size_t worst = 0;
+  for (size_t k = 0; k < thermal_hydraulics.n_pipes; k++) {
+    double a = direct[TH_MDOT(k)]*thermal_hydraulics.p_ref;
+    double b = estimated[TH_MDOT(k)]*thermal_hydraulics.p_ref;
+    direct_sum += fabs(a);
+    estimated_sum += fabs(b);
+    if (fabs(a-b) > difference) {difference = fabs(a-b); worst = k;}
+    printf("TH_MOMENTUM_PIPE %zu direct_Pa=%.17g reconstructed_Pa=%.17g\n", k, a, b);
+  }
+  printf("TH_MOMENTUM direct_sum_Pa=%.17g reconstructed_sum_Pa=%.17g max_difference_Pa=%.17g pipe=%zu\n",
+         direct_sum, estimated_sum, difference, worst);
+  petsc_call(VecRestoreArrayRead(reconstructed_r, &estimated));
+  petsc_call(VecRestoreArrayRead(R, &direct));
+  petsc_call(VecDestroy(&reconstructed_r));
+  petsc_call(VecDestroy(&reconstructed_dot));
+  petsc_call(VecDestroy(&old_reconstructed));
+  petsc_call(VecDestroy(&reconstructed));
+  return FEENOX_OK;
+}
+
+static int thermal_hydraulics_snapshot_replay(const char *path) {
+  if (!thermal_hydraulics.hem || feenox.mpi_size != 1 || thermal_hydraulics.n_solid_unknowns != 0) {
+    feenox_push_error_message("thermal-hydraulics replay requires serial HEM without heat structures");
+    return FEENOX_ERROR;
+  }
+  PetscViewer viewer;
+  petsc_call(PetscViewerBinaryOpen(PETSC_COMM_SELF, path, FILE_MODE_READ, &viewer));
+  petsc_call(PetscViewerBinarySetSkipInfo(viewer, PETSC_TRUE));
+  Vec vectors[9] = {NULL};
+  for (int i = 0; i < 9; i++) {
+    petsc_call(VecCreate(PETSC_COMM_SELF, &vectors[i]));
+    petsc_call(VecLoad(vectors[i], viewer));
+  }
+  petsc_call(PetscViewerDestroy(&viewer));
+  PetscInt size;
+  petsc_call(VecGetSize(vectors[0], &size));
+  if (size != 12) {
+    feenox_push_error_message("invalid thermal-hydraulics snapshot metadata");
+    return FEENOX_ERROR;
+  }
+  const PetscScalar *m;
+  petsc_call(VecGetArrayRead(vectors[0], &m));
+  double metadata[12];
+  for (int i = 0; i < 12; i++) metadata[i] = m[i];
+  petsc_call(VecRestoreArrayRead(vectors[0], &m));
+  if ((metadata[0] != 2 && metadata[0] != 3 && metadata[0] != 4) || metadata[1] != thermal_hydraulics.n_nodes ||
+      metadata[2] != thermal_hydraulics.n_pipes || metadata[3] != feenox.pde.size_global ||
+      !isfinite(metadata[4]) || !isfinite(metadata[5]) || !(metadata[6] > 0) ||
+      fabs((metadata[4]-metadata[5])/metadata[6]-1) > 1e-8 ||
+      !isfinite(metadata[7]) || metadata[7] < 0 || floor(metadata[7]) != metadata[7] ||
+      !(metadata[8] > 0) || !(metadata[9] > 0) || !(metadata[10] > 0) ||
+      !isfinite(metadata[8]) || !isfinite(metadata[9]) || !isfinite(metadata[10]) ||
+      !isfinite(metadata[11]) || metadata[11] < 0) {
+    feenox_push_error_message("snapshot is incompatible with this model or is not a backward-Euler timestep");
+    return FEENOX_ERROR;
+  }
+  for (int i = 2; i < 9; i++) {
+    petsc_call(VecGetSize(vectors[i], &size));
+    if (size != feenox.pde.size_global) {
+      feenox_push_error_message("snapshot state vector has the wrong size");
+      return FEENOX_ERROR;
+    }
+  }
+  int version = metadata[0];
+  PetscInt saved_model_size;
+  petsc_call(VecGetSize(vectors[1], &saved_model_size));
+  PetscInt expected_model_size = 3 + (version == 2 ? 19 : 20)*thermal_hydraulics.n_nodes + 12*thermal_hydraulics.n_pipes;
+  if (saved_model_size != expected_model_size) {
+    feenox_push_error_message("snapshot model vector has the wrong size");
+    return FEENOX_ERROR;
+  }
+  const PetscScalar *saved_model;
+  petsc_call(VecGetArrayRead(vectors[1], &saved_model));
+  for (size_t j = 0; j < thermal_hydraulics.n_nodes; j++) {
+    double origin = version == 2 ? 0 : saved_model[saved_model_size-thermal_hydraulics.n_nodes+j];
+    if (!isfinite(origin)) {
+      petsc_call(VecRestoreArrayRead(vectors[1], &saved_model));
+      feenox_push_error_message("snapshot enthalpy origin must be finite");
+      return FEENOX_ERROR;
+    }
+    thermal_hydraulics.nodes[j].h_origin = origin;
+  }
+  petsc_call(VecRestoreArrayRead(vectors[1], &saved_model));
+  thermal_hydraulics.conserved_dt = version >= 4 ? metadata[6] : 0;
+  feenox_special_var_value(t) = metadata[4];
+  thermal_hydraulics.transient = 1;
+  feenox_call(thermal_hydraulics_update());
+  feenox_call(thermal_hydraulics_hem_scope());
+  thermal_hydraulics.p_ref = metadata[8];
+  thermal_hydraulics.mdot_ref = metadata[9];
+  thermal_hydraulics.h_ref = metadata[10];
+  Vec model;
+  feenox_call(thermal_hydraulics_snapshot_model(&model, version));
+  PetscBool equal;
+  petsc_call(VecEqual(model, vectors[1], &equal));
+  petsc_call(VecDestroy(&model));
+  if (!equal) {
+    feenox_push_error_message("snapshot geometry, material properties or boundary conditions do not match this input");
+    return FEENOX_ERROR;
+  }
+  Vec r;
+  petsc_call(VecDuplicate(vectors[5], &r));
+  int domain_error = 0;
+  feenox_call(feenox_problem_residual_thermal_hydraulics(metadata[4], vectors[5], vectors[6], r, &domain_error));
+  if (domain_error) {
+    feenox_push_error_message("snapshot iterate is outside the thermodynamic domain");
+    return FEENOX_ERROR;
+  }
+  Vec difference;
+  petsc_call(VecDuplicate(r, &difference));
+  petsc_call(VecWAXPY(difference, -1, vectors[7], r));
+  PetscReal mismatch, norm;
+  petsc_call(VecNorm(difference, NORM_INFINITY, &mismatch));
+  petsc_call(VecNorm(r, NORM_2, &norm));
+  printf("TH_REPLAY time=%.17g previous_time=%.17g dt=%.17g iteration=%.0f norm=%.17g residual_mismatch=%.17g\n",
+         metadata[4], metadata[5], metadata[6], metadata[7], (double)norm, (double)mismatch);
+  if (mismatch != 0) {
+    feenox_push_error_message("replayed residual differs from the captured residual");
+    return FEENOX_ERROR;
+  }
+  feenox_call(thermal_hydraulics_snapshot_report("iterate", vectors[5], vectors[6], r));
+  feenox_call(thermal_hydraulics_snapshot_momentum(vectors[5], vectors[6], vectors[2], vectors[8], r,
+                                                metadata[4], metadata[6], metadata[11]));
+  feenox_call(feenox_problem_residual_thermal_hydraulics(metadata[4], vectors[3], vectors[4], r, &domain_error));
+  if (domain_error) {
+    feenox_push_error_message("snapshot initial Newton state is outside the thermodynamic domain");
+    return FEENOX_ERROR;
+  }
+  feenox_call(thermal_hydraulics_snapshot_report("initial", vectors[3], vectors[4], r));
+  petsc_call(VecDestroy(&difference));
+  petsc_call(VecDestroy(&r));
+  for (int i = 0; i < 9; i++) petsc_call(VecDestroy(&vectors[i]));
+  return FEENOX_OK;
 }
 
 static int thermal_hydraulics_residual_arrays(const PetscScalar *x, const PetscScalar *x_dot, PetscScalar *r, int *domain_error) {
@@ -2120,8 +2636,11 @@ static int thermal_hydraulics_residual_arrays(const PetscScalar *x, const PetscS
     
     // the conserved variables (they only enter the balances through their time derivatives)
     double kinetic_energy = thermal_hydraulics_junction_kinetic_energy(j, x, rho[j]);
-    r[TH_MASS(j)] = (x[TH_MASS(j)] - node->V*rho[j]) / (node->V*TH_RHO_REF);
-    r[TH_ENERGY(j)] = (x[TH_ENERGY(j)] - node->V*(rho[j]*h[j] - p) - kinetic_energy) / (node->V*TH_RHOU_REF);
+    double mass_scale, energy_scale;
+    thermal_hydraulics_inventory_scales(node, &mass_scale, &energy_scale);
+    r[TH_MASS(j)] = (x[TH_MASS(j)] - node->V*rho[j]) / mass_scale;
+    double relative_h = h[j]-node->h_origin;
+    r[TH_ENERGY(j)] = (x[TH_ENERGY(j)] - node->V*(rho[j]*relative_h - p) - kinetic_energy) / energy_scale;
 
     double net_in = 0;          // net mass flow entering the node through the pipes
     double energy = node->Q;    // energy balance in W
@@ -2165,13 +2684,12 @@ static int thermal_hydraulics_residual_arrays(const PetscScalar *x, const PetscS
       }
     }
     
-    // dM/dt and dU/dt - h dM/dt (the enthalpy times the mass accumulation
-    // is subtracted because the energy balance is written in non-conservative form)
+    // dU/dt-h*dM/dt = dE/dt-(h-h_origin)*dM/dt, with a fixed enthalpy origin.
     double mass_accumulation = 0;
     double energy_accumulation = 0;
     if (x_dot != NULL) {
       mass_accumulation = x_dot[TH_MASS(j)];
-      energy_accumulation = x_dot[TH_ENERGY(j)] - h[j]*x_dot[TH_MASS(j)];
+      energy_accumulation = x_dot[TH_ENERGY(j)] - relative_h*x_dot[TH_MASS(j)];
     }
     
     // the state of the fluid that enters through the boundary (if any)

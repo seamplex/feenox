@@ -74,8 +74,9 @@
        sealed/flowing HEM transients with ideal shared-node mixing/splitting,
        steady startup or explicit initial fields supported; transient tees
        and pressure-driven parallel split/rejoin networks verified;
-       mixture tee/parallel-network time/mesh refinement in place; configured
-       components, network phase-front refinement and independent validation remain
+       mixture tee/parallel-network time/mesh refinement and parallel-network
+       phase-front refinement in place; configured components and independent
+       validation remain
    - `FLUID` to choose light or heavy water or another fluid
    - `TWO_PHASE_MODEL` to choose the formulation
    - implement a homogeneous-equilibrium or homogeneous-mixture model first
@@ -122,7 +123,7 @@
        both directions, with timestep rejection disabled and signed final
        temporal-difference ratios in [0.35,0.75]; norm-minimizing HEM
        transient line search resolves tested condensation startup stalls;
-       transient network phase-front refinement remains
+       phase-crossing tee refinement remains
      - transient ideal tee mixing/splitting verifies steady startup, nodal
        junction storage, whole-network and local mass/energy flux balances,
        enthalpy/heating/cooling steps and both saturation crossings in both
@@ -139,12 +140,25 @@
        and branch flows, branch fraction and mixed enthalpy at a common
        transient time on independent grids, with shrinking signed
        corrections and all storage/momentum checks retained;
-       phase-crossing network refinement and benchmark validation remain
-       - phase-front probes expose fixed-step mixture-to-liquid condensation
-         Newton failures near the residual floor; larger iteration budgets
-         and trial tolerances do not pass the full matrix with the existing
-         momentum/conservation limits; resolve this before enabling the
-         phase-crossing refinement regressions
+       phase-crossing network enthalpy/phase-arrival refinement now verified;
+       low-quality flow convergence and benchmark validation remain
+       - frozen backward-Euler Newton capture/replay reproduces residuals
+         exactly and reports equation/location and direct/reconstructed
+         momentum diagnostics; located the condensation reproducer's failure
+         at the unforced first step, with energy residuals dominating
+       - exact HEM inventory reconstruction once before TS removes the
+         steady solve's algebraic errors; fixed nodewise reference energy
+         E=U-h_origin*M and timestep-based definition normalization resolve
+         subsequent precision/convergence failures without per-step projection
+         or relaxing SNES/TS tolerances and physical balance limits
+       - independent phase-crossing time/mesh matrix: 64/64 cases pass,
+         including all six former condensation failures; liquid-to-mixture,
+         mixture-to-liquid, mixture-to-vapor and vapor-to-mixture enthalpy/
+         phase-arrival refinements pass in both directions, with history
+         correction ratios 0.453--0.809; full matrix enabled in default runner
+       - focused module checks cover spatially varying energy origins, BDF,
+         unforced startup and coarse-boiling momentum consistency; historical
+         frozen failures remain exactly replayable
    - add benchmark validation as the implementation matures
    - add slip, drift-flux and other advanced closures afterward
  * thermal-hydraulics dump and restart
