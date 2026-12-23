@@ -604,12 +604,38 @@ at both observation points on the finest pair. The splitting time pair
 gives connection arrivals 5.0/5.2 s and branch-outlet arrivals 13.0/13.0 s
 and 9.2/9.4 s.
 
+Eight further runs verify mixture-to-liquid condensation splitting in
+both orientations. They start at 764 kJ/kg with a `-200` kJ/kg
+entering-enthalpy step, retaining the same flows, 24 s window and 0.2 s
+samples. Time refinement uses `N=16` and dt=0.1/0.05/0.025/0.0125 s.
+The coarser dt=0.2/0.1/0.05/0.025 s sequence misses the 100 J/kg
+final-time limit at the upper outlet (102.619 J/kg); no limit is relaxed.
+The retained sequence gives correction ratios 0.509657--0.536665,
+a largest finest-pair mean correction of 296.292 J/kg and largest final
+correction of 46.4995 J/kg. Connection and both outlet histories start
+as mixture and end as liquid. Finest-pair liquid arrivals are
+3.2/3.4 s at the connection, 8.6/8.8 s at the upper outlet and
+6.4/6.4 s at the lower outlet.
+
+Eight mesh runs additionally verify this condensation case through
+`N=32,64,128,256` at fixed dt=0.025 s, in both orientations.
+Mean-correction ratios are 0.591243--0.665946; the largest finest-pair
+mean correction is 1463.60 J/kg and the largest final correction is
+0.000848 J/kg. Finest-pair liquid arrivals are 4.4/4.4 s at the
+connection, 11.8/12.2 s at the upper outlet and 8.2/8.4 s at the lower
+outlet. The upper-outlet shift reaches, but does not exceed, the
+unchanged 0.4 s bound. This verifies independent sampled-history time
+and mesh refinement of the retained condensation case, not a universal
+pointwise order or validation against an independent physical benchmark.
+The finer meshes are substantially more expensive than the time sequence.
+
 All startup, network/junction mass and energy, segment momentum and
 timestep limits remain unchanged. The original 30 tee trajectories and
 64 mixture-refinement runs also pass with the added momentum check.
 Refinement permits up to 200 Newton iterations and ten line-search
 iterations, without changing convergence tolerances or enabling timestep
-rejection. These refinement results predate the cold-inflow safeguard below.
+rejection. The condensation sequence uses the cold-inflow safeguard below;
+every accepted Newton solve also has a monitored residual norm below `1e-7`.
 
 The larger tee matrix is **not** accepted:
 
@@ -617,10 +643,16 @@ The larger tee matrix is **not** accepted:
   `N=8,16,32,64` still gives a 2576 J/kg finest junction mean correction,
   above 2500 J/kg. The upper-outlet phase arrival shifts from 13.8 to
   14.4 s, above the 0.4 s bound. The failing mesh check is not enabled.
-- Condensation and vapor phase-crossing tee refinements are not verified.
-  The formerly stalled condensation splitting case now completes through
-  24 s at `N=16`, dt=0.2 s in both orientations, but this alone is not
-  time/mesh convergence. Exploratory liquid cases with tenfold prescribed flows
+- Condensation splitting mesh refinement at `N=8,16,32,64`, dt=0.025 s,
+  fails in both orientations despite passing all physical and Newton checks.
+  The upper-outlet finest mean correction is 3459.65 J/kg, above 2500 J/kg;
+  its liquid arrival shifts from 10.0 to 11.0 s, and the lower-outlet
+  arrival shifts from 7.2 to 7.8 s, both above the 0.4 s bound.
+  Enthalpy correction ratios shrink (0.572413--0.756304), but these
+  resolution/arrival failures require the finer accepted sequence above;
+  the coarse sequence is not enabled.
+- Remaining condensation and vapor phase-crossing tee cases are not verified.
+  Exploratory liquid cases with tenfold prescribed flows
   also exposed Newton failures; they are not part of the accepted subset.
 
 The former condensation failure is now a solver-completion check:
@@ -643,8 +675,9 @@ the same input and mesh; remove the temporary mesh afterward. Both
 orientations retain all startup, network/junction mass and energy, segment
 momentum and timestep limits. Final residual norms are below `2e-12`,
 with zero replay mismatch, and the junction and both outlets become liquid.
-Condensation refinement and the liquid-step spatial accuracy gap remain
-open before claiming the full tee phase-crossing matrix.
+Condensation time and mesh refinement now pass for this case.
+The liquid-step spatial accuracy gap and remaining phase-crossing cases
+remain open before claiming the full tee phase-crossing matrix.
 
 The original frozen condensation trajectory identified a nonlinear globalization
 problem rather than a residual roundoff floor: its residual norm was

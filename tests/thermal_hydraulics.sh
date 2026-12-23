@@ -456,8 +456,9 @@ checkhemteerefinement() {
             cells=16
             timestep=$(awk -v n="${level}" -v scale="${tee_time_scale}" 'BEGIN {print scale*0.02/2^(n-1)}')
           else
-            cells=$(awk -v n="${level}" -v crossing="${tee_phase_crossing}" 'BEGIN {print 2^(n+1+crossing)}')
-            timestep=$(awk -v scale="${tee_time_scale}" 'BEGIN {print scale*0.0025}')
+            cells=$(awk -v n="${level}" -v crossing="${tee_phase_crossing}" \
+              -v scale="${tee_mesh_scale}" 'BEGIN {print scale*2^(n+1+crossing)}')
+            timestep="${tee_mesh_timestep}"
           fi
           gmsh -v 0 -1 -setnumber N "${cells}" -setnumber Orientation "${reversed}" \
             "${dir}/thermal-hydraulics-hem-branching.geo" -o "${tee_mesh}" || exit $?
@@ -483,6 +484,8 @@ tee_refinement_end=0.8
 tee_phase_crossing=0
 tee_base=1.5e6
 tee_time_scale=1
+tee_mesh_timestep=0.0025
+tee_mesh_scale=1
 tee_refinement_axes="time mesh"
 initial_phase=2
 final_phase=2
@@ -500,13 +503,14 @@ for configuration in "0 1 0" "1 (0-1) 1"; do
   done
 done
 tee_phase_crossing=1
-tee_time_scale=10
+tee_mesh_timestep=0.025
 tee_sample_interval=0.2
 tee_refinement_end=24
 for reversed in 0 1; do
   tee_orientation=1
   if [ "${reversed}" = 1 ]; then tee_orientation="(0-1)"; fi
-  for physical in "0 7.5e5 0 1e7 0 2 1" "1 7.6e5 2e5 0 0 2 1"; do
+  for physical in "0 7.5e5 0 1e7 0 2 1" "1 7.6e5 2e5 0 0 2 1" \
+                  "1 7.64e5 (0-2e5) 0 2 0 -1"; do
     set -- ${physical}
     tee_mode=$1
     tee_base=$2
@@ -515,9 +519,16 @@ for reversed in 0 1; do
     initial_phase=$5
     final_phase=$6
     expected_change=$7
+    tee_time_scale=10
+    tee_mesh_scale=1
     tee_refinement_axes="time mesh"
-    # Liquid-step mesh accuracy and condensation Newton convergence remain open.
-    if [ "${tee_mode}" = 1 ]; then tee_refinement_axes=time; fi
+    if [ "${initial_phase}" = 2 ]; then
+      tee_time_scale=5
+      tee_mesh_scale=4
+    elif [ "${tee_mode}" = 1 ]; then
+      # Liquid-to-mixture splitting-step mesh accuracy remains open.
+      tee_refinement_axes=time
+    fi
     checkhemteerefinement
   done
 done

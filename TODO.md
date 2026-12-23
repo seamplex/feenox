@@ -153,8 +153,25 @@
          final norms are below 2e-12 with zero replay mismatch and all
          balance/momentum limits retained. Module-local regressions check
          both orientations of the formerly failing forcing step.
-         This is solver completion, not condensation time/mesh convergence.
-         Remaining condensation/vapor tee
+         Eight further runs verify condensation time refinement at N=16,
+         dt=0.1/0.05/0.025/0.0125 s, through 24 s in both orientations.
+         Mean-correction ratios are 0.509657--0.536665; finest mean/final
+         corrections are at most 296.292/46.4995 J/kg. Sampled liquid
+         arrivals change by at most 0.2 s. The coarser time sequence's
+         102.619 J/kg upper-outlet final correction exceeds 100 J/kg.
+         Mesh refinement at N=8/16/32/64, dt=0.025 s, passes all physical
+         and Newton checks but fails accuracy in both orientations:
+         upper-outlet finest mean correction 3459.65 J/kg (limit 2500),
+         upper arrival 10.0/11.0 s and lower arrival 7.2/7.8 s
+         (limit 0.4 s). The finer N=32/64/128/256 sequence now passes
+         in both orientations at unchanged dt=0.025 s and physical limits:
+         correction ratios 0.591243--0.665946, largest finest mean/final
+         corrections 1463.60/0.000848 J/kg; finest liquid arrivals
+         4.4/4.4 s at the junction, 11.8/12.2 s at the upper outlet
+         and 8.2/8.4 s at the lower outlet. Retain the finer mesh check,
+         not the failing coarse one; condensation independent time/mesh
+         refinement is verified for this case.
+         Other condensation/vapor tee
          refinements are not enabled, and high-throughput liquid trials
          also exposed Newton failures. No tolerances or physical limits relaxed
      - transient pressure-driven parallel split/rejoin verifies solved flow
