@@ -94,7 +94,11 @@ static th_snapshot_t *thermal_hydraulics_snapshot_active;
 static int thermal_hydraulics_snapshot_write(th_snapshot_t *snapshot, double t, Vec x, Vec x_dot, Vec r);
 static int thermal_hydraulics_snapshot_replay(const char *path);
 static PetscErrorCode thermal_hydraulics_snapshot_monitor(SNES snes, PetscInt iteration, PetscReal norm, void *ctx);
+#if PETSC_VERSION_LT(3,25,0)
 static PetscErrorCode thermal_hydraulics_snapshot_destroy(void **ctx);
+#else
+static PetscErrorCode thermal_hydraulics_snapshot_destroy(PetscCtxRt arg);
+#endif
 #endif
 
 // the heat structures need the pipes and add unknowns to the global vector,
@@ -2152,14 +2156,21 @@ int feenox_problem_residual_thermal_hydraulics(double t, Vec X, Vec X_dot, Vec R
   return error;
 }
 
+#if PETSC_VERSION_LT(3,25,0)
 static PetscErrorCode thermal_hydraulics_snapshot_destroy(void **ctx) {
   th_snapshot_t *snapshot = *ctx;
+#else
+static PetscErrorCode thermal_hydraulics_snapshot_destroy(PetscCtxRt ctx) {
+  th_snapshot_t *snapshot = ctx;
+#endif
   petsc_call(VecDestroy(&snapshot->previous));
   petsc_call(VecDestroy(&snapshot->older));
   petsc_call(VecDestroy(&snapshot->initial));
   petsc_call(VecDestroy(&snapshot->initial_dot));
   free(snapshot);
+#if PETSC_VERSION_LT(3,25,0)
   *ctx = NULL;
+#endif
   return PETSC_SUCCESS;
 }
 
