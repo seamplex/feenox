@@ -18,13 +18,14 @@ trap 'exit 1' HUP INT TERM
 cd "${root}"
 
 checkreplay() {
-  awk -v endtime="$1" -v limit="${2:-0}" -v size="${3:-60}" '
+  awk -v endtime="$1" -v limit="${2:-0}" -v size="${3:-60}" -v normlimit="${4:-0}" '
     function abs(x) {return x<0 ? -x : x}
     function numeric(x) {return x ~ /^[+-]?([0-9]+[.]?[0-9]*|[.][0-9]+)([eE][+-]?[0-9]+)?$/}
     /^TH_REPLAY / {
       header++
       split($2,a,"="); if(abs(a[2]-endtime)>1e-12) bad=1
-      split($6,a,"="); norm=a[2]; if(!numeric(norm) || norm<0) bad=1
+      split($6,a,"="); norm=a[2]
+      if(!numeric(norm) || norm<0 || (normlimit>0 && norm>normlimit)) bad=1
       split($7,a,"="); if(a[2]!=0 || NF!=7) bad=1
     }
     /^TH_BLOCK iterate / {
@@ -46,6 +47,50 @@ checkreplay() {
     }
   ' "${replayed}"
 }
+
+for orientation in 0 1; do
+  sign=1
+  if [ "${orientation}" = 1 ]; then sign="(0-1)"; fi
+  gmsh -v 0 -1 -setnumber N 16 -setnumber Orientation "${orientation}" \
+    tests/thermal-hydraulics-hem-branching.geo -o "${mesh}"
+  set -- tests/thermal-hydraulics-hem-tee-transient.fee \
+    1 7.64e5 7.64e5 "(0-2e5)" 0 "${mesh}" "${sign}" unused=0 \
+    "mdot=(0-flow1)" "mdot=(0-flow2)" "p=1e6 h=stream(t)" 16 0.2 0.4 0.2
+  "${feenox}" "$@" --ts_type=beuler --ts_adapt_type=none --ts_max_step_rejections=0 \
+    --snes_linesearch_max_it=10 --snes_max_it=200 --snes_monitor --snes_converged_reason \
+    --thermal_hydraulics_snapshot="${snapshot}" > "${baseline}"
+  awk '
+    function numeric(x) {return x ~ /^[+-]?([0-9]+[.]?[0-9]*|[.][0-9]+)([eE][+-]?[0-9]+)?$/}
+    /SNES Function norm/ {norm=$NF; monitored=1; next}
+    /Nonlinear solve converged/ {
+      if(!monitored || !numeric(norm) || norm<0 || norm>1e-7) bad=1
+      monitored=0; solves++; next
+    }
+    {for(i=1;i<=NF;i++) if(!numeric($i)) bad=1}
+    NF==9 {
+      if($1!=samples*0.2) bad=1
+      if(samples==0 && !($9>0 && $9<1)) bad=1
+      if(samples==2 && ($5<564000 || $5>762000 || $9!=0)) bad=1
+      samples++; next
+    }
+    NF==8 {
+      balances++
+      for(i=1;i<=6;i++) if($i<0 || $i>1e-7) bad=1
+      if($7<0 || $8<0 || $8>1e-8) bad=1
+      next
+    }
+    NF==7 {responses++; next}
+    {bad=1}
+    END {exit(bad || monitored || solves!=3 || samples!=3 || balances!=1 || responses!=1)}
+  ' "${baseline}" || {
+    echo "HEM cold-inflow Newton failure: orientation=${orientation}" >&2
+    cat "${baseline}" >&2
+    exit 1
+  }
+  "${feenox}" "$@" --thermal_hydraulics_replay="${snapshot}" > "${replayed}"
+  checkreplay 0.4 1e-4 324 1e-7
+  echo "Cold-inflow Newton trajectory and exact replay: orientation=${orientation} PASS"
+done
 
 for orientation in 0 1; do
   sign=1

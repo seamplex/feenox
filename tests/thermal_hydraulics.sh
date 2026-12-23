@@ -289,10 +289,10 @@ checkhemteeoutput() {
     function numeric(x) {return x ~ /^[+-]?([0-9]+[.]?[0-9]*|[.][0-9]+)([eE][+-]?[0-9]+)?$/}
     function phase(x,expected) {return expected==2 ? x>0 && x<1 : x==expected}
     {for(i=1;i<=NF;i++) if(!numeric($i)) bad=1}
-    NF==6 {
+    NF==8 {
       balances++
-      for(i=1;i<=5;i++) if($i<0 || $i>1e-7) bad=1
-      if($6<0 || $6>1e-8) bad=1
+      for(i=1;i<=6;i++) if($i<0 || $i>1e-7) bad=1
+      if($7<0 || $8<0 || $8>1e-8) bad=1
       next
     }
     NF==7 {
@@ -300,11 +300,12 @@ checkhemteeoutput() {
       if(!(change*$1>1000) || !($2>1e-4) ||
          !phase($3,initial) || !phase($4,final)) bad=1
       for(i=3;i<=7;i++) if($i<0 || $i>1) bad=1
-      if(sample>0) for(i=3;i<=7;i++) if(!phase($i,2)) bad=1
+      if(sample>0 && initial==2 && final==2) for(i=3;i<=7;i++) if(!phase($i,2)) bad=1
       next
     }
-    NF==5 && sample>0 {
+    NF==9 && sample>0 {
       if(abs($1-samples*sample)>1e-9) bad=1
+      for(i=6;i<=9;i++) if($i<0 || $i>1) bad=1
       samples++
       print
       next
@@ -381,18 +382,63 @@ done
 rm -f "${tee_mesh}"
 trap - EXIT HUP INT TERM
 
-tee_mesh=$(mktemp "${TMPDIR:-/tmp}/feenox-hem-tee-refinement-XXXXXX.msh") || exit $?
-trap 'rm -f "${tee_mesh}"' EXIT
-trap 'exit 1' HUP INT TERM
-tee_sample_interval=0.02
-tee_refinement_end=0.8
-initial_phase=2
-final_phase=2
-for configuration in "0 1 0" "1 (0-1) 1"; do
-  set -- ${configuration}
-  tee_mode=$1
-  tee_orientation=$2
-  reversed=$3
+checkhemteehistories() {
+  awk -v axis="${axis}" -v mode="${tee_mode}" -v change="${expected_change}" \
+    -v sample="${tee_sample_interval}" -v endtime="${tee_refinement_end}" \
+    -v crossing="${tee_phase_crossing}" -v initial="${initial_phase}" -v final="${final_phase}" '
+    function abs(x) {return x<0 ? -x : x}
+    function phase(q,p) {return p==2 ? q>0 && q<1 : q==p}
+    {
+      level=$1
+      if(NF!=10 || level<1 || level>4 || level!=int(level)) {bad=1; next}
+      k=count[level]++
+      if(abs($2-sample*k)>1e-9) bad=1
+      for(j=3;j<=10;j++) v[level,k,j]=$j
+    }
+    END {
+      samples=int(endtime/sample+0.5)+1
+      for(i=1;i<=4;i++) if(count[i]!=samples) bad=1
+      if(bad) {print "HEM tee history shape error"; exit 1}
+      for(j=3;j<=6;j++) if(j==3 || (mode==0 && j==6) || (mode==1 && (j==4 || j==5))) {
+        for(i=1;i<=3;i++) {
+          error[i]=0
+          for(k=0;k<samples;k++)
+            error[i]+=abs(v[i+1,k,j]-v[i,k,j])*(k==0 || k==samples-1 ? 0.5 : 1)
+          error[i]/=samples-1
+        }
+        for(i=1;i<=2;i++) {
+          ratio=error[i]==0 ? 0 : error[i+1]/error[i]
+          if(ratio<0.35 || ratio>0.8) bad=1
+          printf "  enthalpy %d: correction ratio %.6g\n",j-2,ratio
+        }
+        last_change=abs(v[4,samples-1,j]-v[3,samples-1,j])
+        if(error[3]>(axis=="time" ? 1500 : 2500) ||
+           last_change>(axis=="time" ? 100 : 1500)) {
+          printf "  enthalpy %d: excessive last mean/final correction %.6g %.6g\n",j-2,error[3],last_change
+          bad=1
+        }
+        for(i=1;i<=4;i++) {
+          if(change*(v[i,samples-1,j]-v[i,0,j])<=1000) bad=1
+          if(crossing) {
+            if(!phase(v[i,0,j+4],initial) || !phase(v[i,samples-1,j+4],final)) {
+              printf "  phase %d level %d: unexpected initial/final quality %.6g %.6g\n",j-2,i,v[i,0,j+4],v[i,samples-1,j+4]
+              bad=1
+            }
+            for(k=0;k<samples;k++)
+              if(!arrival[i,j] && phase(v[i,k,j+4],final)) arrival[i,j]=sample*k
+            if(arrival[i,j]<=0.2 || arrival[i,j]>=endtime) bad=1
+          }
+        }
+        if(crossing) {
+          printf "  phase %d: finest arrivals %.6g %.6g\n",j-2,arrival[3,j],arrival[4,j]
+          if(abs(arrival[4,j]-arrival[3,j])>2*sample+1e-9) bad=1
+        }
+      }
+      if(bad) {print "HEM tee " axis "-refinement failure"; exit 1}
+    }
+  '
+}
+checkhemteerefinement() {
   if [ "${tee_mode}" = 0 ]; then
     bc1="h=stream(t) mdot=flow1"
     bc2="h=base2 mdot=flow2"
@@ -402,66 +448,77 @@ for configuration in "0 1 0" "1 (0-1) 1"; do
     bc2="mdot=(0-flow2)"
     bcout="p=1e6 h=stream(t)"
   fi
-  for perturbation in "2e5 0 1" "(0-2e5) 0 -1" "0 1e7 1" "0 (0-1e7) -1"; do
-    set -- ${perturbation}
-    tee_jump=$1
-    tee_heat=$2
-    expected_change=$3
-    for axis in time mesh; do
-      echo "Checking HEM tee ${axis} refinement: ${configuration} ${perturbation}"
+    for axis in ${tee_refinement_axes}; do
+      echo "Checking HEM tee ${axis} refinement: mode=${tee_mode} orientation=${reversed} h=${tee_base} step=${tee_jump} q=${tee_heat}"
       histories=$(
         for level in 1 2 3 4; do
           if [ "${axis}" = time ]; then
             cells=16
-            timestep=$(awk -v n="${level}" 'BEGIN {print 0.02/2^(n-1)}')
+            timestep=$(awk -v n="${level}" -v scale="${tee_time_scale}" 'BEGIN {print scale*0.02/2^(n-1)}')
           else
-            cells=$(awk -v n="${level}" 'BEGIN {print 2^(n+1)}')
-            timestep=0.0025
+            cells=$(awk -v n="${level}" -v crossing="${tee_phase_crossing}" 'BEGIN {print 2^(n+1+crossing)}')
+            timestep=$(awk -v scale="${tee_time_scale}" 'BEGIN {print scale*0.0025}')
           fi
           gmsh -v 0 -1 -setnumber N "${cells}" -setnumber Orientation "${reversed}" \
             "${dir}/thermal-hydraulics-hem-branching.geo" -o "${tee_mesh}" || exit $?
           result=$(${feenox} "${dir}/thermal-hydraulics-hem-tee-transient.fee" \
-            "${tee_mode}" 1.5e6 1.5e6 "${tee_jump}" "${tee_heat}" "${tee_mesh}" \
+            "${tee_mode}" "${tee_base}" "${tee_base}" "${tee_jump}" "${tee_heat}" "${tee_mesh}" \
             "${tee_orientation}" unused=0 "${bc1}" "${bc2}" "${bcout}" \
             "${cells}" "${timestep}" "${tee_refinement_end}" "${tee_sample_interval}" \
-            --ts_type=beuler --ts_adapt_type=none --ts_max_step_rejections=0) || exit $?
+            --ts_type=beuler --ts_adapt_type=none --ts_max_step_rejections=0 \
+            --snes_linesearch_max_it=10 --snes_max_it=200) || exit $?
           history=$(printf '%s\n' "${result}" | checkhemteeoutput) \
             || { echo "HEM tee-refinement balance or response error: ${result}" >&2; exit 1; }
           printf '%s\n' "${history}" | awk -v level="${level}" '{print level, $0}'
         done
       ) || exit $?
-      printf '%s\n' "${histories}" | awk -v axis="${axis}" -v mode="${tee_mode}" \
-        -v change="${expected_change}" '
-        function abs(x) {return x<0 ? -x : x}
-        {
-          level=$1
-          if(NF!=6 || level<1 || level>4) bad=1
-          k=count[level]++
-          if(abs($2-0.02*k)>1e-9) bad=1
-          for(j=3;j<=6;j++) v[level,k,j]=$j
-        }
-        END {
-          for(i=1;i<=4;i++) if(count[i]!=41) bad=1
-          for(j=3;j<=6;j++) if(j==3 || (mode==0 && j==6) || (mode==1 && (j==4 || j==5))) {
-            for(i=1;i<=3;i++) {
-              error[i]=0
-              for(k=0;k<41;k++)
-                error[i]+=abs(v[i+1,k,j]-v[i,k,j])*(k==0 || k==40 ? 0.5 : 1)
-              error[i]/=40
-            }
-            for(i=1;i<=2;i++) {
-              ratio=error[i]==0 ? 0 : error[i+1]/error[i]
-              if(ratio<0.35 || ratio>0.8) bad=1
-              printf "  enthalpy %d: correction ratio %.6g\n",j-2,ratio
-            }
-            if(error[3]>(axis=="time" ? 1500 : 2500) ||
-               abs(v[4,40,j]-v[3,40,j])>(axis=="time" ? 100 : 1500)) bad=1
-            for(i=1;i<=4;i++) if(change*(v[i,40,j]-v[i,0,j])<=1000) bad=1
-          }
-          if(bad) {print "HEM tee " axis "-refinement failure"; exit 1}
-        }
-      ' || exit 1
+      printf '%s\n' "${histories}" | checkhemteehistories || exit 1
     done
+}
+tee_mesh=$(mktemp "${TMPDIR:-/tmp}/feenox-hem-tee-refinement-XXXXXX.msh") || exit $?
+trap 'rm -f "${tee_mesh}"' EXIT
+trap 'exit 1' HUP INT TERM
+tee_sample_interval=0.02
+tee_refinement_end=0.8
+tee_phase_crossing=0
+tee_base=1.5e6
+tee_time_scale=1
+tee_refinement_axes="time mesh"
+initial_phase=2
+final_phase=2
+for configuration in "0 1 0" "1 (0-1) 1"; do
+  set -- ${configuration}
+  tee_mode=$1
+  tee_orientation=$2
+  reversed=$3
+  for perturbation in "2e5 0 1" "(0-2e5) 0 -1" "0 1e7 1" "0 (0-1e7) -1"; do
+    set -- ${perturbation}
+    tee_jump=$1
+    tee_heat=$2
+    expected_change=$3
+    checkhemteerefinement
+  done
+done
+tee_phase_crossing=1
+tee_time_scale=10
+tee_sample_interval=0.2
+tee_refinement_end=24
+for reversed in 0 1; do
+  tee_orientation=1
+  if [ "${reversed}" = 1 ]; then tee_orientation="(0-1)"; fi
+  for physical in "0 7.5e5 0 1e7 0 2 1" "1 7.6e5 2e5 0 0 2 1"; do
+    set -- ${physical}
+    tee_mode=$1
+    tee_base=$2
+    tee_jump=$3
+    tee_heat=$4
+    initial_phase=$5
+    final_phase=$6
+    expected_change=$7
+    tee_refinement_axes="time mesh"
+    # Liquid-step mesh accuracy and condensation Newton convergence remain open.
+    if [ "${tee_mode}" = 1 ]; then tee_refinement_axes=time; fi
+    checkhemteerefinement
   done
 done
 tee_sample_interval=0
@@ -861,13 +918,20 @@ for configuration in "1 1 0 inlet outlet" "(0-1) (0-1) 1 outlet inlet"; do
     phase_initial=$4
     phase_final=$5
     expected_change=$6
-    for axis in time mesh; do
-      echo "Checking HEM network phase-front ${axis} refinement: ${configuration} ${physical}"
+    for refinement in time mesh flow-time; do
+      axis=${refinement}
+      initial_timestep=0.04
+      if [ "${refinement}" = flow-time ]; then
+        [ "${phase_base}" = 7.64e5 ] || continue
+        axis=time
+        initial_timestep=0.005
+      fi
+      echo "Checking HEM network phase-front ${refinement} refinement: ${configuration} ${physical}"
       histories=$(
         for level in 1 2 3 4; do
           if [ "${axis}" = time ]; then
             cells=8
-            timestep=$(awk -v n="${level}" 'BEGIN {print 0.04/2^(n-1)}')
+            timestep=$(awk -v dt="${initial_timestep}" -v n="${level}" 'BEGIN {print dt/2^(n-1)}')
           else
             cells=$(awk -v n="${level}" 'BEGIN {print 2^n}')
             timestep=0.005
@@ -886,8 +950,9 @@ for configuration in "1 1 0 inlet outlet" "(0-1) (0-1) 1 outlet inlet"; do
         done
       ) || exit $?
       printf '%s\n' "${histories}" | checkhemphasehistories || exit 1
-      # Condensation time histories are not yet converged.
-      if [ "${phase_base}" = 7.6e5 ] || { [ "${phase_base}" = 7.64e5 ] && [ "${axis}" = mesh ]; }; then
+      # Coarse condensation time grids remain outside the flow-convergence range.
+      if [ "${phase_base}" = 7.6e5 ] || [ "${refinement}" = flow-time ] || \
+         { [ "${phase_base}" = 7.64e5 ] && [ "${axis}" = mesh ]; }; then
         printf '%s\n' "${histories}" | checkhemflowhistories || exit 1
       fi
     done

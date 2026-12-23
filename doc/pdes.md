@@ -484,8 +484,9 @@ to 0.01 s in time and 0.015 s in mesh refinement. Width must
 decrease at every level and remain below 0.1 s on the finest level.
 No constant-density residence-time limit or asymptotic first-order rate is
 claimed for these nonlinear fronts. Parallel-network phase-front refinement
-is covered below; phase-crossing tee refinement and experimental two-phase
-benchmark validation remain later increments.
+and the verified subset of phase-crossing tee refinement are covered below;
+the remaining tee cases and experimental two-phase benchmark validation
+remain open.
 
 ### Transient ideal HEM tees
 
@@ -520,6 +521,10 @@ starting at the three endpoints. Its energy flux includes upwind enthalpy,
 local heating and the existing small flow regularization. Junction errors
 are normalized by the initial junction mass and by that mass times 3 MJ/kg;
 network errors use the corresponding whole-network references.
+The same reconstructed segment flows independently check Darcy friction,
+acceleration and backward-Euler inertia on every segment. The maximum over
+accepted steps of the summed absolute momentum residuals, normalized by
+1000 Pa, must also remain below `1e-7`.
 All startup and conservation errors must remain below `1e-7`. Every run
 requires a junction-enthalpy change greater than 1000 J/kg in the intended
 direction, relative junction-mass change above `1e-4`, and the intended
@@ -550,8 +555,9 @@ element orientations for each mode.
 
 Time refinement fixes `N=16` and halves backward-Euler timesteps through
 0.02, 0.01, 0.005 and 0.0025 s. Mesh refinement fixes 0.0025 s and doubles
-`N` through 4, 8, 16 and 32. Each run samples enthalpy at the connection
-and all endpoints every 0.02 s from 0 to 0.8 s, giving 41 common samples.
+`N` through 4, 8, 16 and 32. Each run samples enthalpy and quality at the
+connection and all endpoints every 0.02 s from 0 to 0.8 s, giving
+41 common samples.
 The convergence checks compare connection enthalpy and the physical
 outgoing enthalpies: the main endpoint for mixing, both branch endpoints
 for splitting.
@@ -572,8 +578,114 @@ above `1e-4`. Timestep rejection is disabled. Initial and final connection
 and endpoint states remain mixtures. This verifies sampled-history
 self-convergence on independent axes, not a universal pointwise order
 for discontinuous fronts or convergence to an experimental solution.
-Phase-crossing network refinement and independent benchmark validation
-remain separate increments.
+Phase-crossing tee checks and their remaining blockers follow below;
+phase-crossing parallel-network refinement is covered separately.
+
+#### Phase-crossing tee refinement and remaining blockers
+
+Twenty-four additional runs retain a verified liquid-to-mixture subset in
+both element orientations. Heated mixing starts at 750 kJ/kg with uniform
+power `1e7` W/m3; splitting starts at 760 kJ/kg with a `+200` kJ/kg
+entering-enthalpy step. The prescribed branch rates remain 0.1 and 0.2 kg/s.
+The longer 24 s window covers liquid transport to both splitting outlets.
+Every history contains enthalpy and quality at the connection and all
+endpoints on common 0.2 s samples.
+
+Both cases independently refine time at `N=16`, with dt=0.2/0.1/0.05/0.025 s.
+Heated mixing additionally refines mesh through `N=8,16,32,64` at dt=0.025 s.
+The same `[0.35,0.8]` mean-correction ratios and mean/final enthalpy limits
+as the mixture tests apply. Measured ratios are 0.514--0.622. Every compared
+connection/outgoing history must start as liquid and end as mixture.
+The first sampled arrival in the final phase must occur after 0.2 s and
+before the final time; the finest-pair arrival change must not exceed two
+sampling intervals, or 0.4 s here. This is a sampled phase-arrival bound,
+not an interpolated crossing-time order claim. Heated arrivals are 1.4 s
+at both observation points on the finest pair. The splitting time pair
+gives connection arrivals 5.0/5.2 s and branch-outlet arrivals 13.0/13.0 s
+and 9.2/9.4 s.
+
+All startup, network/junction mass and energy, segment momentum and
+timestep limits remain unchanged. The original 30 tee trajectories and
+64 mixture-refinement runs also pass with the added momentum check.
+Refinement permits up to 200 Newton iterations and ten line-search
+iterations, without changing convergence tolerances or enabling timestep
+rejection. These refinement results predate the cold-inflow safeguard below.
+
+The larger tee matrix is **not** accepted:
+
+- The splitting step above passes time refinement, but mesh refinement at
+  `N=8,16,32,64` still gives a 2576 J/kg finest junction mean correction,
+  above 2500 J/kg. The upper-outlet phase arrival shifts from 13.8 to
+  14.4 s, above the 0.4 s bound. The failing mesh check is not enabled.
+- Condensation and vapor phase-crossing tee refinements are not verified.
+  The formerly stalled condensation splitting case now completes through
+  24 s at `N=16`, dt=0.2 s in both orientations, but this alone is not
+  time/mesh convergence. Exploratory liquid cases with tenfold prescribed flows
+  also exposed Newton failures; they are not part of the accepted subset.
+
+The former condensation failure is now a solver-completion check:
+
+```sh
+mesh=$(mktemp /tmp/hem-tee-condensation-XXXXXX.msh)
+gmsh -v 0 -1 -setnumber N 16 -setnumber Orientation 1 \
+  tests/thermal-hydraulics-hem-branching.geo -o "$mesh"
+./src/feenox tests/thermal-hydraulics-hem-tee-transient.fee \
+  1 7.64e5 7.64e5 '(0-2e5)' 0 "$mesh" '(0-1)' unused=0 \
+  'mdot=(0-flow1)' 'mdot=(0-flow2)' 'p=1e6 h=stream(t)' \
+  16 0.2 24 0.2 --ts_type=beuler --ts_adapt_type=none \
+  --ts_max_step_rejections=0 --snes_linesearch_max_it=10 --snes_max_it=200 \
+  --thermal_hydraulics_snapshot=hem-tee-condensation.petsc
+```
+
+The run now completes. Replace the snapshot option with
+`--thermal_hydraulics_replay=hem-tee-condensation.petsc` to replay it using
+the same input and mesh; remove the temporary mesh afterward. Both
+orientations retain all startup, network/junction mass and energy, segment
+momentum and timestep limits. Final residual norms are below `2e-12`,
+with zero replay mismatch, and the junction and both outlets become liquid.
+Condensation refinement and the liquid-step spatial accuracy gap remain
+open before claiming the full tee phase-crossing matrix.
+
+The original frozen condensation trajectory identified a nonlinear globalization
+problem rather than a residual roundoff floor: its residual norm was
+75.3667, with zero replay mismatch. After the entering stream
+drops from 764 to 564 kJ/kg, the first accepted Newton iterate instead
+heats the pressure-boundary node to about 774.3 kJ/kg. Subsequent iterates
+cycle near 774.7 and 789.4 kJ/kg, with residual norms near 75.4 and 19.8.
+The saturation-crossing safeguard alone did not provide an alternative
+cold-side direction when Newton points away from the liquid branch.
+PETSc's Jacobian comparison reports zero difference at the first two
+forced iterates. Monotone backtracking also stalls, near residual norm
+13.85, so replacing the line-search type alone is not a verified fix.
+
+At a prescribed-pressure boundary the entering flow is
+`dM/dt-net_in`, including endpoint storage. Its energy flux therefore
+depends strongly on density as well as enthalpy. A separate local-balance
+probe using production IF97, fixing the adjacent outgoing flow at its
+initial 0.3 kg/s, illustrates the mechanism: for the endpoint volume
+`3.125e-5` m3 and dt=0.2 s, the initial energy residual is -60000 W but
+its enthalpy derivative is **positive**, about 1.483 W/(J/kg).
+Local Newton consequently heats the node rather than cooling it.
+The local cold root is about 620.18 kJ/kg, below the 762.68 kJ/kg liquid
+saturation endpoint. This reduced calculation is not a coupled-network
+solution; it demonstrates why the initial derivative can select the wrong
+branch.
+
+A guarded cold-inflow trial now supplements the default line search on
+the first backward-Euler Newton iteration. It applies at a single-pipe
+static-pressure/entering-enthalpy boundary when the state is mixture,
+the entering stream is liquid, the residual calls for cooling but Newton
+points toward heating, and frozen-mass mixing predicts a liquid state.
+A bounded sequence of frozen-previous-mass/current-flow transport sweeps
+propagates the cold inflow through the coupled cells, including nodal heat.
+Only the separate trial vector receives consistent inventory definitions.
+The trial replaces the direction only when it is in the EOS domain and
+strictly reduces the full original residual norm. Accepted inventories,
+residual equations, convergence tolerances and physical acceptance limits
+are unchanged. Both orientations of the former first-step failure now
+converge in 62 Newton iterations, below `1e-11`.
+The module-local snapshot regression retains this forcing step in both
+orientations, checking phase change, balances, momentum and exact replay.
 
 ### Transient HEM parallel split/rejoin
 
@@ -931,9 +1043,9 @@ error is `1.16e-10` J and the physical energy residual maximum is
 `3.34e-9` W. The direct and reconstructed momentum sums are
 `9.89e-9` Pa and `3.02e-7` Pa, both below the unchanged normalized limit
 after division by 2000 Pa. Existing properties, RELAP, transient tee and
-smooth-mixture network refinement checks also pass. Condensation flow time
-convergence, phase-crossing tee refinement and independent benchmark
-validation remain open.
+smooth-mixture network refinement checks also pass. Fine-grid condensation
+flow time convergence is verified below; phase-crossing tee refinement and
+independent benchmark validation remain open.
 
 #### Low-quality flow-history checks
 
@@ -957,9 +1069,27 @@ phase-arrival, `1e-7` balance/momentum/path and `1e-8` timestep checks remain.
 The passing subsets are liquid-to-mixture time refinement at `N=8` with
 dt=0.04/0.02/0.01/0.005 s, and liquid-to-mixture and mixture-to-liquid
 mesh refinement at `N=2,4,8,16` with dt=0.005 s. Both flow directions and
-element orientations are checked. Condensation flow time convergence is
-deliberately not enabled: its original coarse-grid lower-branch flow and
-fraction corrections grow despite passing enthalpy/phase-arrival checks.
+element orientations are checked. Mixture-to-liquid flow time refinement
+uses a separate finer sequence at `N=8`, dt=0.005/0.0025/0.00125/0.000625 s
+through 1.2 s, in both directions/orientations. Its original coarse-grid
+lower-branch flow and fraction corrections still grow despite passing
+enthalpy/phase-arrival checks; those coarse cases are retained unchanged,
+not substituted by the fine sequence.
+
+The fine condensation sequence passes the same physical and sampled
+enthalpy/phase-arrival checks, together with the all-step flow-history
+criteria. Both directions give the following results (rounded):
+
+| Observable | Successive mean-correction ratios | Finest-pair relative mean | Finest-pair relative maximum |
+|:--|:--|--:|--:|
+| Total entering flow | 0.656, 0.677 | 0.199% | 1.34% |
+| Upper midpoint flow | 0.653, 0.739 | 0.0681% | 3.39% |
+| Lower midpoint flow | 0.763, 0.643 | 0.428% | 2.24% |
+| Midpoint fraction | 0.765, 0.659 | 0.244% | 1.68% |
+
+The fine enthalpy mean-correction ratios are 0.506--0.630. No solver or
+acceptance tolerances are relaxed. The default runner enables this fine
+sequence separately from the original 64-case phase-front matrix.
 
 With PETSc 3.22.5, refining condensation to `N=8`, dt=0.00125 s originally
 exposed a different Newton failure at 0.5375 s. Its frozen residual still
@@ -1060,8 +1190,8 @@ The property unit test checks low-quality density increments under
 The module trajectory tests also cover dt=0.00125 and 0.000625 s through
 1.2 s in both orientations, retaining all startup, network/junction
 mass/energy, momentum, path and timestep limits. These physical checks
-are prerequisites, not a claim that condensation flow-time histories
-converge; that refinement check remains disabled.
+are prerequisites for the separate all-accepted-step condensation
+flow-time refinement check above, not a substitute for history convergence.
 
 Frozen captures remain exactly replayable with the property implementation
 that produced them. Historical captures made before these precision changes

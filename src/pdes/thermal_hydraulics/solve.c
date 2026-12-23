@@ -264,6 +264,111 @@ static int thermal_hydraulics_conserved_from_state(PetscScalar *x) {
   return FEENOX_OK;
 }
 
+static PetscErrorCode thermal_hydraulics_cold_inflow_precheck(SNES snes, Vec X, Vec Y, Vec trial, Vec residual, PetscBool *changed) {
+  PetscInt iteration;
+  PetscBool beuler;
+  petsc_call(SNESGetIterationNumber(snes, &iteration));
+  if (iteration != 0) return PETSC_SUCCESS;
+  petsc_call(PetscObjectTypeCompare((PetscObject)feenox.pde.ts, TSBEULER, &beuler));
+  if (!beuler) return PETSC_SUCCESS;
+
+  Vec previous, function;
+  PetscReal dt;
+  petsc_call(TSGetSolution(feenox.pde.ts, &previous));
+  petsc_call(TSGetTimeStep(feenox.pde.ts, &dt));
+  petsc_call(SNESGetFunction(snes, &function, NULL, NULL));
+  petsc_call(VecCopy(X, trial));
+  const PetscScalar *x, *y, *old, *f;
+  PetscScalar *candidate;
+  petsc_call(VecGetArrayRead(X, &x));
+  petsc_call(VecGetArrayRead(Y, &y));
+  petsc_call(VecGetArrayRead(previous, &old));
+  petsc_call(VecGetArrayRead(function, &f));
+  petsc_call(VecGetArray(trial, &candidate));
+  PetscBool proposed = PETSC_FALSE;
+  int error = FEENOX_OK;
+  for (size_t j = 0; j < thermal_hydraulics.n_nodes && error == FEENOX_OK; j++) {
+    th_node_t *node = &thermal_hydraulics.nodes[j];
+    if (node->alias != j || !node->has_p || node->has_p0 || !node->has_h ||
+        node->n_pipes != 1 || node->junction_group != NULL ||
+        y[TH_STATE(j)] >= 0 || f[TH_STATE(j)] >= 0) continue;
+    th_saturation_t saturation;
+    error = thermal_hydraulics.fluid.saturation(x[TH_P(j)], &saturation);
+    if (error != FEENOX_OK) break;
+    if (x[TH_STATE(j)] <= saturation.liquid.h || x[TH_STATE(j)] >= saturation.vapor.h ||
+        node->h_bc >= saturation.liquid.h) continue;
+    double entering = -node->sign[0]*x[TH_MDOT(node->pipe[0])];
+    if (entering <= 0 || old[TH_MASS(j)] <= 0) continue;
+    // Frozen-mass inflow mixing supplies a cold-side alternative to a warm Newton step.
+    double fraction = dt/(dt+old[TH_MASS(j)]/entering);
+    double h = old[TH_STATE(j)]+fraction*(node->h_bc-old[TH_STATE(j)]);
+    if (h >= saturation.liquid.h) continue;
+    proposed = PETSC_TRUE;
+  }
+  if (proposed && error == FEENOX_OK) {
+    // Transport the cold inflow through the coupled cells, not only the endpoint.
+    for (size_t sweep = 0; sweep < thermal_hydraulics.n_nodes; sweep++) {
+      for (size_t j = 0; j < thermal_hydraulics.n_nodes; j++) {
+        th_node_t *node = &thermal_hydraulics.nodes[j];
+        if (node->alias != j) continue;
+        double weight = old[TH_MASS(j)]/dt;
+        double heat = weight*old[TH_STATE(j)]+node->Q;
+        double net_in = 0;
+        for (size_t i = 0; i < node->n_pipes; i++) {
+          size_t k = node->pipe[i];
+          th_pipe_t *pipe = &thermal_hydraulics.pipes[k];
+          size_t other = thermal_hydraulics.nodes[pipe->a == j ? pipe->b : pipe->a].alias;
+          double inflow = node->sign[i]*x[TH_MDOT(k)];
+          double transport = fmax(inflow, 0)+TH_EPSILON_MDOT;
+          net_in += inflow;
+          weight += transport;
+          heat += transport*candidate[TH_STATE(other)];
+        }
+        if (node->has_h && net_in < 0) {
+          weight -= net_in;
+          heat -= net_in*node->h_bc;
+        }
+        candidate[TH_STATE(j)] = heat/weight;
+        if (node->has_p) candidate[TH_P(j)] = node->p_bc;
+      }
+    }
+    for (size_t j = 0; j < thermal_hydraulics.n_nodes; j++) {
+      size_t alias = thermal_hydraulics.nodes[j].alias;
+      if (alias != j) {
+        candidate[TH_P(j)] = candidate[TH_P(alias)];
+        candidate[TH_STATE(j)] = candidate[TH_STATE(alias)];
+      }
+    }
+  }
+  petsc_call(VecRestoreArray(trial, &candidate));
+  petsc_call(VecRestoreArrayRead(function, &f));
+  petsc_call(VecRestoreArrayRead(previous, &old));
+  petsc_call(VecRestoreArrayRead(Y, &y));
+  petsc_call(VecRestoreArrayRead(X, &x));
+  feenox_call(error);
+  if (proposed) {
+    PetscReal norm, trial_norm = PETSC_INFINITY;
+    PetscBool domain_error;
+    petsc_call(SNESGetFunctionNorm(snes, &norm));
+    petsc_call(SNESComputeFunction(snes, trial, residual));
+    petsc_call(SNESGetFunctionDomainError(snes, &domain_error));
+    if (!domain_error) {
+      petsc_call(VecGetArray(trial, &candidate));
+      error = thermal_hydraulics_conserved_from_state(candidate);
+      petsc_call(VecRestoreArray(trial, &candidate));
+      feenox_call(error);
+      petsc_call(SNESComputeFunction(snes, trial, residual));
+      petsc_call(SNESGetFunctionDomainError(snes, &domain_error));
+      if (!domain_error) petsc_call(VecNorm(residual, NORM_2, &trial_norm));
+    }
+    if (!domain_error && isfinite(trial_norm) && trial_norm < norm) {
+      petsc_call(VecWAXPY(Y, -1, trial, X));
+      *changed = PETSC_TRUE;
+    }
+  }
+  return PETSC_SUCCESS;
+}
+
 static PetscErrorCode thermal_hydraulics_newton_precheck(SNESLineSearch ls, Vec X, Vec Y, PetscBool *changed, void *ctx) {
   *changed = PETSC_FALSE;
   if (feenox_special_var_value(in_static)) return PETSC_SUCCESS;
@@ -303,6 +408,7 @@ static PetscErrorCode thermal_hydraulics_newton_precheck(SNESLineSearch ls, Vec 
   }
   petsc_call(VecRestoreArray(Y, &correction));
   petsc_call(VecRestoreArrayRead(response, &direction));
+  petsc_call(thermal_hydraulics_cold_inflow_precheck(snes, X, Y, rounding, response, changed));
 
   const PetscScalar *x = NULL, *y = NULL;
   petsc_call(VecGetArrayRead(X, &x));

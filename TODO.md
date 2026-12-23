@@ -123,7 +123,7 @@
        both directions, with timestep rejection disabled and signed final
        temporal-difference ratios in [0.35,0.75]; norm-minimizing HEM
        transient line search resolves tested condensation startup stalls;
-       phase-crossing tee refinement remains
+       phase-crossing tee refinement is partly verified below
      - transient ideal tee mixing/splitting verifies steady startup, nodal
        junction storage, whole-network and local mass/energy flux balances,
        enthalpy/heating/cooling steps and both saturation crossings in both
@@ -131,6 +131,32 @@
        enthalpy-step and heating/cooling responses verifies sampled connection
        and outgoing enthalpy histories, shrinking successive-grid differences
        and bounded final-time corrections while retaining all storage checks
+       - phase-crossing liquid-to-mixture heating time/mesh refinement and
+         liquid-to-mixture splitting enthalpy-step time refinement pass in
+         both element orientations: 24 additional cases, enthalpy correction
+         ratios 0.514--0.622 and bounded sampled phase-arrival changes.
+         All original 30 trajectories and 64 mixture-refinement cases pass,
+         now also checking every segment's transient momentum balance
+       - liquid +200 kJ/kg splitting-step mesh refinement remains open:
+         N=8/16/32/64 gives a finest junction mean correction of 2576 J/kg
+         (limit 2500), and upper-outlet arrival changes from 13.8 to 14.4 s
+         (limit 0.4 s); do not enable this failing mesh check or relax limits
+       - liquid condensation splitting with h=764 kJ/kg and a -200 kJ/kg
+         entering step now completes through 24 s at N=16, dt=0.2 s in
+         both orientations. A guarded first-iteration backward-Euler
+         cold-inflow transport trial escapes the former pressure-endpoint
+         warm-side Newton cycle (frozen norm 75.3667).
+         It uses frozen previous masses/current flows and accepts only
+         EOS-valid full-residual descent; inventories are reconstructed
+         only in the separate trial, never in accepted states.
+         The first forced solve converges in 62 iterations below 1e-11;
+         final norms are below 2e-12 with zero replay mismatch and all
+         balance/momentum limits retained. Module-local regressions check
+         both orientations of the formerly failing forcing step.
+         This is solver completion, not condensation time/mesh convergence.
+         Remaining condensation/vapor tee
+         refinements are not enabled, and high-throughput liquid trials
+         also exposed Newton failures. No tolerances or physical limits relaxed
      - transient pressure-driven parallel split/rejoin verifies solved flow
        redistribution under pressure, enthalpy, heat-source and resistance
        steps, whole-network and both junction inventories, segment inertia
@@ -141,8 +167,8 @@
        transient time on independent grids, with shrinking signed
        corrections and all storage/momentum checks retained;
        phase-crossing network enthalpy/phase-arrival refinement now verified;
-       low-quality boiling flow histories and condensation mesh refinement
-       checked; condensation flow time convergence and benchmark validation remain
+       low-quality boiling and condensation flow histories checked in
+       time/mesh refinement; benchmark validation remains
        - frozen backward-Euler Newton capture/replay reproduces residuals
          exactly and reports equation/location and direct/reconstructed
          momentum diagnostics; located the condensation reproducer's failure
@@ -182,9 +208,12 @@
          tolerances or projecting inventories: dt=0.000625 s maxima are
          3.55e-8 forward and 3.90e-8 reversed;
          module checks retain both fine timesteps and both orientations
-       - condensation time refinement remains open: coarse flow corrections
-         grow. Verify fine-grid flow-history convergence separately before
-         enabling the flow-time check; no tolerance relaxation or projection
+       - condensation flow-time histories verified at N=8 with
+         dt=0.005/0.0025/0.00125/0.000625 s in both directions/orientations:
+         mean-correction ratios 0.643--0.765, finest-pair relative mean/
+         maximum corrections below 0.43%/3.39%; separate fine-grid regression
+         retains all physical and enthalpy/phase-arrival checks. Original
+         coarse-grid corrections still grow; no tolerance relaxation or projection
    - add benchmark validation as the implementation matures
    - add slip, drift-flux and other advanced closures afterward
  * thermal-hydraulics dump and restart
