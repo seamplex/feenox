@@ -260,6 +260,105 @@ static int thermal_hydraulics_conserved_from_state(PetscScalar *x) {
   return FEENOX_OK;
 }
 
+static PetscErrorCode thermal_hydraulics_newton_precheck(SNESLineSearch ls, Vec X, Vec Y, PetscBool *changed, void *ctx) {
+  *changed = PETSC_FALSE;
+  if (feenox_special_var_value(in_static)) return PETSC_SUCCESS;
+
+  SNES snes;
+  Mat jacobian;
+  Vec rounding, response;
+  petsc_call(SNESLineSearchGetSNES(ls, &snes));
+  petsc_call(SNESGetJacobian(snes, &jacobian, NULL, NULL, NULL));
+  petsc_call(SNESLineSearchGetVecs(ls, NULL, NULL, NULL, &rounding, &response));
+  petsc_call(VecSet(rounding, 0));
+  const PetscScalar *base, *direction;
+  PetscScalar *correction;
+  petsc_call(VecGetArrayRead(X, &base));
+  petsc_call(VecGetArrayRead(Y, &direction));
+  petsc_call(VecGetArray(rounding, &correction));
+  for (size_t j = 0; j < thermal_hydraulics.n_nodes; j++) {
+    for (int d = 0; d < 2; d++) {
+      size_t i = 2*j+d;
+      correction[i] = (base[i]-(base[i]-direction[i]))-direction[i];
+      if (correction[i] != 0) *changed = PETSC_TRUE;
+    }
+  }
+  petsc_call(VecRestoreArray(rounding, &correction));
+  petsc_call(VecRestoreArrayRead(Y, &direction));
+  petsc_call(VecRestoreArrayRead(X, &base));
+  petsc_call(MatMult(jacobian, rounding, response));
+  petsc_call(VecAXPY(Y, 1, rounding));
+  petsc_call(VecGetArrayRead(response, &direction));
+  petsc_call(VecGetArray(Y, &correction));
+  for (size_t j = 0; j < thermal_hydraulics.n_nodes; j++) {
+    double mass, energy;
+    thermal_hydraulics_inventory_scales(&thermal_hydraulics.nodes[j], &mass, &energy);
+    // Keep the linearized definitions consistent with representable p-h updates.
+    correction[TH_MASS(j)] -= mass*direction[TH_MASS(j)];
+    correction[TH_ENERGY(j)] -= energy*direction[TH_ENERGY(j)];
+  }
+  petsc_call(VecRestoreArray(Y, &correction));
+  petsc_call(VecRestoreArrayRead(response, &direction));
+
+  const PetscScalar *x = NULL, *y = NULL;
+  petsc_call(VecGetArrayRead(X, &x));
+  petsc_call(VecGetArrayRead(Y, &y));
+  double limit = 1;
+  int error = FEENOX_OK;
+  for (size_t j = 0; j < thermal_hydraulics.n_nodes && error == FEENOX_OK; j++) {
+    if (thermal_hydraulics.nodes[j].alias != j) continue;
+    th_saturation_t start, end;
+    error = thermal_hydraulics.fluid.saturation(x[TH_P(j)], &start);
+    if (error != FEENOX_OK) break;
+    double trial_limit = limit;
+    int error_level = feenox.error_level;
+    if (thermal_hydraulics.fluid.saturation(x[TH_P(j)]-trial_limit*y[TH_P(j)], &end) != FEENOX_OK) {
+      // As in the residual, leave out-of-domain trial rejection to the line search.
+      while (feenox.error_level > error_level) feenox_pop_error_message();
+      continue;
+    }
+    for (int phase = 0; phase < 2 && error == FEENOX_OK; phase++) {
+      double initial = x[TH_STATE(j)]-(phase == 0 ? start.liquid.h : start.vapor.h);
+      double final = x[TH_STATE(j)]-trial_limit*y[TH_STATE(j)]-(phase == 0 ? end.liquid.h : end.vapor.h);
+      if (initial*final >= 0) continue;
+      double low = 0, high = trial_limit;
+      for (int i = 0; i < 48; i++) {
+        double step = (low+high)/2;
+        th_saturation_t saturation;
+        error = thermal_hydraulics.fluid.saturation(x[TH_P(j)]-step*y[TH_P(j)], &saturation);
+        if (error != FEENOX_OK) break;
+        double value = x[TH_STATE(j)]-step*y[TH_STATE(j)]-
+                       (phase == 0 ? saturation.liquid.h : saturation.vapor.h);
+        if (initial*value > 0) low = step;
+        else high = step;
+      }
+      // Cross the kink before rebuilding the EOS Jacobian, rather than pinning a phase.
+      // Do not collapse the direction when an iterate is already at saturation.
+      if (high > sqrt(DBL_EPSILON)) limit = fmin(limit, 1.1*high);
+    }
+  }
+  petsc_call(VecRestoreArrayRead(Y, &y));
+  petsc_call(VecRestoreArrayRead(X, &x));
+  feenox_call(error);
+  if (limit < 1) {
+    Vec trial, residual;
+    PetscReal norm, trial_norm = PETSC_INFINITY;
+    PetscBool domain_error;
+    petsc_call(SNESLineSearchGetVecs(ls, NULL, NULL, NULL, &trial, &residual));
+    petsc_call(SNESGetFunctionNorm(snes, &norm));
+    petsc_call(VecWAXPY(trial, -1, Y, X));
+    petsc_call(SNESComputeFunction(snes, trial, residual));
+    petsc_call(SNESGetFunctionDomainError(snes, &domain_error));
+    if (!domain_error) petsc_call(VecNorm(residual, NORM_2, &trial_norm));
+    // Keep a descending full Newton step, even when it crosses saturation.
+    if (domain_error || !isfinite(trial_norm) || trial_norm >= norm) {
+      petsc_call(VecScale(Y, limit));
+      *changed = PETSC_TRUE;
+    }
+  }
+  return PETSC_SUCCESS;
+}
+
 int feenox_problem_setup_snes_thermal_hydraulics(SNES snes) {
   if (thermal_hydraulics.hem && feenox_special_var_value(end_time) > 0 && feenox.pde.ls_type == NULL) {
     // Condensation can reverse a pipe flow during Newton iteration; backtracking
@@ -271,6 +370,7 @@ int feenox_problem_setup_snes_thermal_hydraulics(SNES snes) {
 #else
     petsc_call(SNESLineSearchSetType(ls, SNESLINESEARCHSECANT));
 #endif
+    petsc_call(SNESLineSearchSetPreCheck(ls, thermal_hydraulics_newton_precheck, NULL));
   }
   if (feenox.pde.ts != NULL) {
     char path[PETSC_MAX_PATH_LEN];

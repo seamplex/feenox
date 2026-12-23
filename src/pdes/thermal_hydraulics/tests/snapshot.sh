@@ -18,7 +18,7 @@ trap 'exit 1' HUP INT TERM
 cd "${root}"
 
 checkreplay() {
-  awk -v endtime="$1" -v limit="${2:-0}" '
+  awk -v endtime="$1" -v limit="${2:-0}" -v size="${3:-60}" '
     function abs(x) {return x<0 ? -x : x}
     function numeric(x) {return x ~ /^[+-]?([0-9]+[.]?[0-9]*|[.][0-9]+)([eE][+-]?[0-9]+)?$/}
     /^TH_REPLAY / {
@@ -41,7 +41,7 @@ checkreplay() {
          (limit>0 && (direct>limit || estimated>limit))) bad=1
     }
     END {
-      if(bad || header!=1 || blocks!=6 || rows!=60 || rows!=counts || momentum!=1 ||
+      if(bad || header!=1 || blocks!=6 || rows!=size || rows!=counts || momentum!=1 ||
          abs(squares-norm^2)>1e-10*norm^2+1e-50) exit 1
     }
   ' "${replayed}"
@@ -111,10 +111,33 @@ for orientation in 0 1; do
     entering=outlet
     leaving=inlet
   fi
+  gmsh -v 0 -1 -setnumber N 8 -setnumber Orientation "${orientation}" \
+    tests/thermal-hydraulics-hem-parallel.geo -o "${mesh}"
+  set -- tests/thermal-hydraulics-hem-parallel-transient.fee "${mesh}" \
+    "${sign}" "${sign}" 7.64e5 1 "(0-4e6)" 0 0 0 0 "${entering}" "${leaving}" 0.56 8 0.00125 0.04
+  "${feenox}" "$@" --ts_type=beuler --ts_adapt_type=none --ts_max_step_rejections=0 \
+    --snes_linesearch_max_it=10 --snes_max_it=200 --snes_monitor --snes_converged_reason \
+    --thermal_hydraulics_snapshot="${snapshot}" > "${baseline}"
+  awk '
+    /SNES Function norm/ {norm=$NF; monitored=1}
+    /Nonlinear solve converged/ {
+      if(!monitored || norm<0 || norm>1e-7) bad=1
+      monitored=0; solves++
+    }
+    END {exit(bad || monitored || solves!=449)}
+  ' "${baseline}" || {
+    echo "HEM saturation-crossing Newton residual failure: orientation=${orientation}" >&2
+    cat "${baseline}" >&2
+    exit 1
+  }
+  "${feenox}" "$@" --thermal_hydraulics_replay="${snapshot}" > "${replayed}"
+  checkreplay 0.56 2e-4 240
+  echo "Saturation-crossing Newton trajectory and replay: orientation=${orientation} PASS"
   for configuration in "8 0.04 0.2 7.64e5 0" "8 0.005 0.2 7.64e5 0" \
                        "8 0.04 1.2 7.64e5 (0-4e6)" "8 0.02 1.2 7.64e5 (0-4e6)" \
                        "8 0.01 1.2 7.64e5 (0-4e6)" "16 0.005 1.2 7.64e5 (0-4e6)" \
-                       "2 0.005 1 7.6e5 1e7"; do
+                       "8 0.00125 1.2 7.64e5 (0-4e6)" "8 0.000625 1.2 7.64e5 (0-4e6)" \
+                       "2 0.005 1 7.6e5 1e7" "4 0.005 1 7.6e5 1e7"; do
     set -- ${configuration}
     cells=$1
     timestep=$2

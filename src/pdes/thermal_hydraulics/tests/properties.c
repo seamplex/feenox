@@ -159,6 +159,23 @@ static void equilibrium_states(void) {
   }
 }
 
+static void low_quality_pressure_precision(void) {
+  const double p = 1001222.3826930613, h = 764000;
+  th_hem_state_t below, above, previous;
+  success(thermal_hydraulics_if97_state_ph(p-1, h, &below));
+  success(thermal_hydraulics_if97_state_ph(p+1, h, &above));
+  double slope = (above.state.rho-below.state.rho)/2;
+  success(thermal_hydraulics_if97_state_ph(p-1e-7, h, &previous));
+  for (int i = -9; i <= 10; i++) {
+    th_hem_state_t current;
+    success(thermal_hydraulics_if97_state_ph(p+i*1e-8, h, &current));
+    double expected = slope*(current.state.p-previous.state.p);
+    close_to("low-quality density pressure increment", current.state.rho-previous.state.rho,
+             expected, 0.35, 0);
+    previous = current;
+  }
+}
+
 static void invalid_states(void) {
   const double pressures[] = {
     NAN, INFINITY, -INFINITY, 0, -1,
@@ -191,6 +208,7 @@ static void invalid_states(void) {
 int main(void) {
   reference_states();
   equilibrium_states();
+  low_quality_pressure_precision();
   invalid_states();
   if (failures != 0) {
     fprintf(stderr, "%d thermal-hydraulics property checks failed\n", failures);

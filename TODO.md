@@ -141,7 +141,8 @@
        transient time on independent grids, with shrinking signed
        corrections and all storage/momentum checks retained;
        phase-crossing network enthalpy/phase-arrival refinement now verified;
-       low-quality flow convergence and benchmark validation remain
+       low-quality boiling flow histories and condensation mesh refinement
+       checked; condensation flow time convergence and benchmark validation remain
        - frozen backward-Euler Newton capture/replay reproduces residuals
          exactly and reports equation/location and direct/reconstructed
          momentum diagnostics; located the condensation reproducer's failure
@@ -158,7 +159,32 @@
          correction ratios 0.453--0.809; full matrix enabled in default runner
        - focused module checks cover spatially varying energy origins, BDF,
          unforced startup and coarse-boiling momentum consistency; historical
-         frozen failures remain exactly replayable
+         frozen failures remain exactly replayable with their originating
+         property implementation
+       - low-quality flow checks compare every accepted step for total and
+         branch-midpoint flows and their fraction; boiling time/mesh and
+         condensation mesh corrections shrink, with finest-pair mean/maximum
+         corrections below 1%/5% of each initial signal in both directions
+       - saturation-crossing Newton safeguard resolves the frozen
+         dt=0.00125 s failure at 0.5375 s; both orientations complete 1.2 s.
+         Module regression checks every accepted Newton residual through
+         0.56 s and exact final replay; the original residual is preserved
+         for replay with its originating property implementation.
+         Preserve descending full Newton steps: all 64 phase-front cases and
+         the retained boiling/condensation-mesh flow checks still pass
+       - fine-step momentum diagnosis located definition/EOS roundoff amplified
+         twice by density-based flow/inertia reconstruction, including an
+         unforced violation at 0.1775 s. Extended-precision IF97 saturation
+         inverse and liquid Gibbs evaluation reduce the forward dt=0.000625 s
+         full-trajectory momentum maximum below 1e-7. Compensating Newton's
+         inventory direction for realizable p-h updates also resolves the
+         reversed finest residual-floor stall, without changing equations,
+         tolerances or projecting inventories: dt=0.000625 s maxima are
+         3.55e-8 forward and 3.90e-8 reversed;
+         module checks retain both fine timesteps and both orientations
+       - condensation time refinement remains open: coarse flow corrections
+         grow. Verify fine-grid flow-history convergence separately before
+         enabling the flow-time check; no tolerance relaxation or projection
    - add benchmark validation as the implementation matures
    - add slip, drift-flux and other advanced closures afterward
  * thermal-hydraulics dump and restart

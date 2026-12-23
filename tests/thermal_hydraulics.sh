@@ -702,12 +702,12 @@ rm -f "${network_mesh}"
 trap - EXIT HUP INT TERM
 
 checkhemphaseoutput() {
-  awk -v endtime="${phase_end}" '
+  awk -v endtime="${phase_end}" -v sample="${timestep}" '
     function abs(x) {return x<0 ? -x : x}
     function numeric(x) {return x ~ /^[+-]?([0-9]+[.]?[0-9]*|[.][0-9]+)([eE][+-]?[0-9]+)?$/}
     {for(i=1;i<=NF;i++) if(!numeric($i)) bad=1}
     NF==10 {
-      if(abs($1-0.04*samples)>1e-9) bad=1
+      if(abs($1-sample*samples)>1e-9) bad=1
       for(i=5;i<=7;i++) if($i<0 || $i>1) bad=1
       samples++
       print
@@ -730,7 +730,7 @@ checkhemphaseoutput() {
       next
     }
     {bad=1}
-    END {exit(bad || balances!=2 || responses!=1 || abs((samples-1)*0.04-endtime)>1e-9)}
+    END {exit(bad || balances!=2 || responses!=1 || abs((samples-1)*sample-endtime)>1e-9)}
   '
 }
 checkhemphasehistories() {
@@ -740,6 +740,7 @@ checkhemphasehistories() {
     function phase(q,p) {return p==2 ? q>0 && q<1 : q==p}
     {
       level=$1
+      if(abs($2/0.04-int($2/0.04+0.5))>1e-8) next
       if(NF!=11 || level<1 || level>4 || level!=int(level)) bad=1
       k=count[level]++
       if(abs($2-0.04*k)>1e-9) bad=1
@@ -789,6 +790,58 @@ checkhemphasehistories() {
     }
   '
 }
+checkhemflowhistories() {
+  awk -v axis="${axis}" -v endtime="${phase_end}" '
+    function abs(x) {return x<0 ? -x : x}
+    {
+      level=$1
+      if(level<1 || level>4) next
+      if(NF!=11 || $10+$11==0) {bad=1; next}
+      k=count[level]++
+      time[level,k]=$2
+      for(j=1;j<=3;j++) v[level,k,j]=$(j+8)
+      v[level,k,4]=$10/($10+$11)
+    }
+    END {
+      for(i=1;i<=4;i++)
+        if(count[i]<2 || time[i,0]!=0 || abs(time[i,count[i]-1]-endtime)>1e-9) bad=1
+      if(bad) {print "HEM flow-history shape error"; exit 1}
+      for(j=1;j<=4;j++) {
+        scale=v[1,0,j]
+        if(scale<=0) {bad=1; continue}
+        for(i=1;i<=3;i++) {
+          error[i]=0; peak[i]=0; previous=0
+          coarse_dt=time[i,1]
+          for(k=0;k<count[i+1];k++) {
+            position=time[i+1,k]/coarse_dt
+            left=int(position+1e-8)
+            if(left>=count[i]-1) coarse=v[i,count[i]-1,j]
+            else coarse=v[i,left,j]+(position-left)*(v[i,left+1,j]-v[i,left,j])
+            delta=v[i+1,k,j]-coarse
+            if(abs(delta)>peak[i]) peak[i]=abs(delta)
+            if(k>0) {
+              step=time[i+1,k]-time[i+1,k-1]
+              # Integrate the absolute difference of the two linear interpolants.
+              if(previous*delta<0)
+                error[i]+=step*(previous^2+delta^2)/(2*(abs(previous)+abs(delta)))
+              else error[i]+=step*(abs(previous)+abs(delta))/2
+            }
+            previous=delta
+          }
+          error[i]/=endtime
+        }
+        for(i=1;i<=2;i++) {
+          ratio=error[i]>0 ? error[i+1]/error[i] : 0
+          printf "  flow %d: correction ratio %.6g\n",j,ratio
+          if(ratio<=0 || ratio>=1 || (i==2 && ratio>0.85)) bad=1
+        }
+        printf "  flow %d: last relative mean/maximum correction %.6g %.6g\n",j,error[3]/scale,peak[3]/scale
+        if(error[3]>0.01*scale || peak[3]>0.05*scale) bad=1
+      }
+      if(bad) {print "HEM flow-history " axis "-refinement failure"; exit 1}
+    }
+  '
+}
 phase_mesh=$(mktemp "${TMPDIR:-/tmp}/feenox-hem-network-phase-XXXXXX.msh") || exit $?
 trap 'rm -f "${phase_mesh}"' EXIT
 trap 'exit 1' HUP INT TERM
@@ -825,7 +878,7 @@ for configuration in "1 1 0 inlet outlet" "(0-1) (0-1) 1 outlet inlet"; do
           result=$(${feenox} "${dir}/thermal-hydraulics-hem-parallel-transient.fee" \
             "${phase_mesh}" "${network_orientation}" "${network_direction}" "${phase_base}" \
             1 "${phase_heat}" 0 0 0 0 "${entering}" "${leaving}" "${phase_end}" \
-            "${cells}" "${timestep}" 0.04 --ts_type=beuler --ts_adapt_type=none \
+            "${cells}" "${timestep}" "${timestep}" --ts_type=beuler --ts_adapt_type=none \
             --ts_max_step_rejections=0 --snes_linesearch_max_it=10 --snes_max_it=200) || exit $?
           history=$(printf '%s\n' "${result}" | checkhemphaseoutput) \
             || { echo "HEM phase-front balance or response error: ${result}" >&2; exit 1; }
@@ -833,6 +886,10 @@ for configuration in "1 1 0 inlet outlet" "(0-1) (0-1) 1 outlet inlet"; do
         done
       ) || exit $?
       printf '%s\n' "${histories}" | checkhemphasehistories || exit 1
+      # Condensation time histories are not yet converged.
+      if [ "${phase_base}" = 7.6e5 ] || { [ "${phase_base}" = 7.64e5 ] && [ "${axis}" = mesh ]; }; then
+        printf '%s\n' "${histories}" | checkhemflowhistories || exit 1
+      fi
     done
   done
 done

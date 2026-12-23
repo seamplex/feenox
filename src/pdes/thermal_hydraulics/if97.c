@@ -82,30 +82,41 @@ static const double if97_r1_n[34] = {
    0.26335781662795e-22, -0.11947622640071e-22,  0.18228094581404e-23,
   -0.93537087292458e-25 };
 
+static long double if97_pow_int(long double x, int n) {
+  if (n < 0) {x = 1/x; n = -n;}
+  long double result = 1;
+  while (n) {
+    if (n & 1) result *= x;
+    n >>= 1;
+    if (n) x *= x;
+  }
+  return result;
+}
+
 // derivatives of the dimensionless Gibbs free energy gamma(pi,tau) of region 1
-static void if97_r1_gamma(double p, double T, double *gamma_pi, double *gamma_tau, double *gamma_tautau, double *gamma_pitau, double *gamma_pipi) {
-  double pi = p/IF97_PSTAR1;
-  double tau = IF97_TSTAR1/T;
-  double a = 7.1 - pi;
-  double b = tau - 1.222;
+static void if97_r1_gamma(double p, double T, long double *gamma_pi, long double *gamma_tau, long double *gamma_tautau, long double *gamma_pitau, long double *gamma_pipi) {
+  long double pi = p/(long double)IF97_PSTAR1;
+  long double tau = IF97_TSTAR1/(long double)T;
+  long double a = 7.1L - pi;
+  long double b = tau - 1.222L;
   
-  double g_pi = 0, g_tau = 0, g_tautau = 0, g_pitau = 0, g_pipi = 0;
+  long double g_pi = 0, g_tau = 0, g_tautau = 0, g_pitau = 0, g_pipi = 0;
   for (int i = 0; i < 34; i++) {
     int Ii = if97_r1_I[i];
     int Ji = if97_r1_J[i];
-    double n = if97_r1_n[i];
-    double aI1 = (Ii > 0) ? gsl_pow_int(a, Ii-1) : 0;
-    double aI = gsl_pow_int(a, Ii);
-    double bJ = gsl_pow_int(b, Ji);
-    double bJ1 = gsl_pow_int(b, Ji-1);
-    double bJ2 = gsl_pow_int(b, Ji-2);
+    long double n = if97_r1_n[i];
+    long double aI1 = (Ii > 0) ? if97_pow_int(a, Ii-1) : 0;
+    long double aI = if97_pow_int(a, Ii);
+    long double bJ = if97_pow_int(b, Ji);
+    long double bJ1 = if97_pow_int(b, Ji-1);
+    long double bJ2 = if97_pow_int(b, Ji-2);
     
     g_pi     += -n * Ii * aI1 * bJ;
     g_tau    +=  n * aI * Ji * bJ1;
     g_tautau +=  n * aI * Ji * (Ji-1) * bJ2;
     g_pitau  += -n * Ii * aI1 * Ji * bJ1;
     if (Ii > 1) {
-      g_pipi += n * Ii * (Ii-1) * gsl_pow_int(a, Ii-2) * bJ;
+      g_pipi += n * Ii * (Ii-1) * if97_pow_int(a, Ii-2) * bJ;
     }
   }
   
@@ -119,25 +130,25 @@ static void if97_r1_gamma(double p, double T, double *gamma_pi, double *gamma_ta
 }
 
 double thermal_hydraulics_if97_rho(double p, double T) {
-  double g_pi = 0;
+  long double g_pi = 0;
   if97_r1_gamma(p, T, &g_pi, NULL, NULL, NULL, NULL);
-  double pi = p/IF97_PSTAR1;
-  return p / (IF97_R * T * pi * g_pi);
+  return IF97_PSTAR1 / ((long double)IF97_R * T * g_pi);
 }
 
 double thermal_hydraulics_if97_h(double p, double T) {
-  double g_tau = 0;
+  long double g_tau = 0;
   if97_r1_gamma(p, T, NULL, &g_tau, NULL, NULL, NULL);
-  double tau = IF97_TSTAR1/T;
-  return IF97_R * T * tau * g_tau;
+  return (long double)IF97_R * IF97_TSTAR1 * g_tau;
 }
 
 th_state_t thermal_hydraulics_if97_state_pT(double p, double T) {
+  long double g_pi, g_tau;
+  if97_r1_gamma(p, T, &g_pi, &g_tau, NULL, NULL, NULL);
   th_state_t state = {
     .p = p,
     .T = T,
-    .rho = thermal_hydraulics_if97_rho(p, T),
-    .h = thermal_hydraulics_if97_h(p, T)
+    .rho = IF97_PSTAR1 / ((long double)IF97_R * T * g_pi),
+    .h = (long double)IF97_R * IF97_TSTAR1 * g_tau
   };
   return state;
 }
@@ -211,12 +222,14 @@ int thermal_hydraulics_if97_saturation(double p, th_saturation_t *saturation) {
 
   // [1] eq. (31). Pin the endpoints to avoid roundoff outside regions 1/2.
   const double *n = if97_r4_n;
-  double beta = pow(p/1e6, 0.25);
-  double E = beta*beta + n[2]*beta + n[5];
-  double F = n[0]*beta*beta + n[3]*beta + n[6];
-  double G = n[1]*beta*beta + n[4]*beta + n[7];
-  double D = 2*G/(-F-sqrt(F*F-4*E*G));
-  double T = (n[9]+D-sqrt(gsl_pow_2(n[9]+D)-4*(n[8]+n[9]*D)))/2;
+  // Low-quality density is sensitive to saturation-temperature roundoff.
+  long double beta = sqrtl(sqrtl(p/1e6L));
+  long double E = beta*beta + n[2]*beta + n[5];
+  long double F = n[0]*beta*beta + n[3]*beta + n[6];
+  long double G = n[1]*beta*beta + n[4]*beta + n[7];
+  long double D = 2*G/(-F-sqrtl(F*F-4*E*G));
+  long double sum = n[9]+D;
+  double T = (sum-sqrtl(sum*sum-4*(n[8]+n[9]*D)))/2;
   if (p == p_min) T = 273.15;
   if (p == p_max) T = 623.15;
   th_saturation_t result = {
@@ -305,7 +318,7 @@ int thermal_hydraulics_if97_state_ph(double p, double h, th_hem_state_t *state) 
 }
 
 double thermal_hydraulics_if97_cp(double p, double T) {
-  double g_tautau = 0;
+  long double g_tautau = 0;
   if97_r1_gamma(p, T, NULL, NULL, &g_tautau, NULL, NULL);
   double tau = IF97_TSTAR1/T;
   return -IF97_R * tau*tau * g_tautau;
@@ -313,7 +326,7 @@ double thermal_hydraulics_if97_cp(double p, double T) {
 
 // derivative of the density with respect to temperature at constant pressure
 static double if97_drhodT(double p, double T) {
-  double g_pi = 0, g_pitau = 0;
+  long double g_pi = 0, g_pitau = 0;
   if97_r1_gamma(p, T, &g_pi, NULL, NULL, &g_pitau, NULL);
   double pi = p/IF97_PSTAR1;
   double tau = IF97_TSTAR1/T;
@@ -346,7 +359,7 @@ double thermal_hydraulics_if97_k(double p, double T) {
     {1.55225959906681, 0.464621290821181, 8.93237374861479, -11.0321960061126, 6.16780999933360, -0.965458722086812},
     {1.11999926419994, 0.595748562571649, 9.88952565078920, -10.3255051147040, 4.66861294457414, -0.503243546373828}
   };
-  double g_pi, g_tautau, g_pitau, g_pipi;
+  long double g_pi, g_tautau, g_pitau, g_pipi;
   if97_r1_gamma(p, T, &g_pi, NULL, &g_tautau, &g_pitau, &g_pipi);
   double tau = IF97_TSTAR1/T;
   double rho = IF97_PSTAR1/(IF97_R*T*g_pi);

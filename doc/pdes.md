@@ -869,7 +869,8 @@ checks.
 For all four transitions, enthalpy histories at the fixed
 upper midpoint, physical rejoin and physical outlet also pass refinement
 and phase-arrival checks in both directions. Histories are sampled every
-0.04 s. Successive-grid corrections use the time-mean absolute difference
+0.04 s for the enthalpy checks; flow checks below use every accepted step.
+Successive-grid corrections use the time-mean absolute difference
 with trapezoidal endpoint weights, not a possibly cancelling final-time
 difference. The two successive correction ratios for each signal lie in
 `[0.35,0.85]`. Observed ranges over both directions and all three signals are:
@@ -885,14 +886,15 @@ The last mean/final corrections stay below 1000/500 J/kg on the time axis
 and 2500/4000 J/kg on the mesh axis. Each signal reaches its target phase
 after forcing begins and before the end time, changes enthalpy in the
 expected direction by more than 1000 J/kg, and has a finest-pair arrival-time
-change no greater than 0.12 s. These results concern enthalpy transport and
-phase arrival, not convergence of the oscillatory low-quality flow histories.
+change no greater than 0.12 s. These enthalpy and phase-arrival results do
+not by themselves establish convergence of oscillatory flow histories.
 
 The startup-only formulation had completed 58 of these 64 cases.
 Condensation still exhausted Newton iterations at `N=8`, dt=0.02 and
 0.01 s, and at `N=16`, dt=0.005 s, in both directions. Startup consistency
 alone was insufficient for subsequent unforced steps or finer grids.
-Two historical frozen failures remain exactly replayable:
+Two historical frozen failures remain exactly replayable with their
+originating property implementation:
 
 | N | dt (s) | Failure time (s) | Scaled energy L2 | Maximum energy residual (W) |
 |--:|-------:|-----------------:|-----------------:|----------------------------:|
@@ -929,9 +931,142 @@ error is `1.16e-10` J and the physical energy residual maximum is
 `3.34e-9` W. The direct and reconstructed momentum sums are
 `9.89e-9` Pa and `3.02e-7` Pa, both below the unchanged normalized limit
 after division by 2000 Pa. Existing properties, RELAP, transient tee and
-smooth-mixture network refinement checks also pass. Low-quality flow
+smooth-mixture network refinement checks also pass. Condensation flow time
 convergence, phase-crossing tee refinement and independent benchmark
 validation remain open.
+
+#### Low-quality flow-history checks
+
+The default [thermal-hydraulics runner](../tests/thermal_hydraulics.sh)
+also checks total entering pipe flow, the two fixed branch-midpoint flow
+means, and their fraction `upper/(upper+lower)`. The fraction is a midpoint
+observable, not an instantaneous zero-storage junction partition.
+Each run emits every accepted step. Adjacent-grid histories are compared
+as piecewise-linear interpolants on their nested time grids: the checker
+integrates their absolute difference, including interior zero crossings,
+and finds its maximum. It does not filter, shift or time-average the flow
+signals before comparison.
+
+The three successive mean corrections must decrease; the final correction
+ratio must not exceed 0.85. The finest-pair mean and maximum corrections
+must be below 1% and 5% of each signal's initial value, respectively.
+These are self-convergence and finite-correction checks, not bounds on the
+error relative to an exact continuum solution. The original enthalpy,
+phase-arrival, `1e-7` balance/momentum/path and `1e-8` timestep checks remain.
+
+The passing subsets are liquid-to-mixture time refinement at `N=8` with
+dt=0.04/0.02/0.01/0.005 s, and liquid-to-mixture and mixture-to-liquid
+mesh refinement at `N=2,4,8,16` with dt=0.005 s. Both flow directions and
+element orientations are checked. Condensation flow time convergence is
+deliberately not enabled: its original coarse-grid lower-branch flow and
+fraction corrections grow despite passing enthalpy/phase-arrival checks.
+
+With PETSc 3.22.5, refining condensation to `N=8`, dt=0.00125 s originally
+exposed a different Newton failure at 0.5375 s. Its frozen residual still
+replays exactly with norm 553.46; mass/energy definitions dominate, rather
+than a residual roundoff floor. A Newton step crosses a saturation boundary,
+where the density derivatives change sharply.
+
+The default transient HEM line search now safeguards saturation-crossing
+Newton steps whose full-step residual does not decrease (or is outside
+the property domain). A descending full Newton step is left unchanged.
+Otherwise, the direction is limited to 10% beyond the first detected
+liquid or vapor saturation crossing. The
+crossing is bisected along the coupled pressure-enthalpy direction, and
+the entire Newton direction is scaled together, including inventories and
+flows. This permits entry into the new phase before rebuilding the Jacobian;
+it does not clip quality or pin the state to saturation. Crossing fractions
+no larger than the square root of machine epsilon are left to the line
+search to avoid collapsing the direction at an already saturated iterate.
+The safeguard is inactive during steady solves and when an explicit FeenoX
+line-search type is selected. The existing line search still handles
+out-of-domain trial rejection.
+
+Both orientations of the former dt=0.00125 s failure now complete 1.2 s
+without step rejection or changes to tolerances, residuals, inventory
+coordinates or time-derivative arithmetic. The module
+[`snapshot.sh`](../src/pdes/thermal_hydraulics/tests/snapshot.sh) regression
+checks the trajectory through 0.56 s in both orientations: all 448 transient
+solves and the steady startup must converge with scaled residual norm at
+most `1e-7`, and the final frozen residual must replay exactly with direct
+and reconstructed momentum sums below `2e-4` Pa. Coarse-boiling cases at
+`N=2,4` retain the original full-trajectory balance and momentum checks;
+unconditional crossing limiting regressed the reversed `N=4` momentum
+check, which is why descending Newton steps must be preserved.
+The complete 64-case phase-front matrix and its retained boiling time/mesh
+and condensation mesh flow-history checks also pass with this safeguard.
+
+This is a Newton-convergence regression, not acceptance of the fine-grid
+flow-time matrix. Before the property-precision changes below, the forward
+run's maximum normalized reconstructed momentum error was `1.05e-7`, just
+above the unchanged `1e-7` limit; the reversed run reached `8.18e-8`.
+The earlier dt=0.000625 s baseline completed with error `7.83e-7`.
+
+Equivalent backward-Euler endpoint and subtract-before-scaling derivative
+experiments reduced the fine-step momentum discrepancy but did not satisfy
+all checks robustly; tighter step tolerances also failed during unforced
+steps. None of those arithmetic or tolerance experiments is enabled.
+
+#### Fine-step momentum precision
+
+The first dt=0.00125 s momentum-limit violation occurred at 0.1775 s,
+before cooling. Its direct summed segment residual was only `5.15e-8` Pa,
+but reconstruction from nodal flow means and density-based accumulation
+gave `2.10e-4` Pa, exceeding the `2e-4` Pa limit. The largest algebraic
+mass-definition error was `2.98e-13` kg. Differencing that error to recover
+flow, then differencing flow for inertia, amplifies it twice as the timestep
+shrinks. At dt=0.000625 s the first violation occurred at 0.2025 s.
+
+Small pressure perturbations at fixed low-quality enthalpy exposed noise
+in the IF97 saturation-temperature inverse and liquid Gibbs derivatives.
+These calculations now retain `long double` intermediate precision:
+the region-4 inverse uses two square roots for the fourth root, and the
+region-1 Gibbs polynomial uses integer powers and extended-precision sums.
+Liquid density and enthalpy also cancel their pressure/temperature reference
+factors algebraically before evaluation. The public state, solver vectors
+and inventories remain double precision; no property coefficients, phase
+boundaries, timestep arithmetic or solver tolerances are changed.
+
+Improving the saturation inverse alone reduced the dt=0.00125 s forward
+momentum maximum to `1.61e-8`, but the finest trajectory stalled near a
+small residual at 0.61375 s. Retaining liquid Gibbs precision as well
+allows the dt=0.000625 s forward trajectory to complete 1.2 s with maximum
+normalized reconstructed momentum error `4.40e-8`, below the unchanged
+`1e-7` limit. The reversed finest trajectory still stalled near a residual
+floor at 0.93 s, so property precision alone was insufficient.
+
+The default transient HEM Newton precheck now also accounts for rounding
+of primary-state updates. For a Newton direction `Y` and state `X`, its
+realizable p-h direction is `X-(X-Y)`. Let `dY` denote the difference
+between that direction and `Y`, with zero entries outside p-h. The
+precheck evaluates `J*dY` and compensates the mass/energy direction
+entries by minus their respective definition scales times the
+corresponding product rows. Thus the linearized constitutive equations
+are unchanged by rounding of p-h, instead of asking the inventory
+unknowns to follow an enthalpy change that rounds away. The residual,
+Jacobian construction, convergence tests and tolerances are unchanged.
+This is a correction to the Newton search direction, not a reconstruction
+or projection of accepted inventories. The existing saturation-crossing
+safeguard subsequently acts on the entire direction as before.
+
+With both property precision and realizable-update compensation, the
+dt=0.000625 s full trajectories complete with maximum normalized momentum
+errors `3.55e-8` forward and `3.90e-8` reversed. No centered density or
+pressure inventories, alternative energy definitions, changed timestep
+arithmetic, or line-search-type changes are enabled.
+
+The property unit test checks low-quality density increments under
+`1e-8` Pa pressure changes against a larger-scale local derivative.
+The module trajectory tests also cover dt=0.00125 and 0.000625 s through
+1.2 s in both orientations, retaining all startup, network/junction
+mass/energy, momentum, path and timestep limits. These physical checks
+are prerequisites, not a claim that condensation flow-time histories
+converge; that refinement check remains disabled.
+
+Frozen captures remain exactly replayable with the property implementation
+that produced them. Historical captures made before these precision changes
+need that earlier executable for byte-identical residual replay; new captures
+are checked for exact replay with the updated executable.
 
 ### Thermodynamic property verification
 
