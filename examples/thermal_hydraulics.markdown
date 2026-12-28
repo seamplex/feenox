@@ -18,6 +18,8 @@
   exchanger]
 - [<span class="toc-section-number">9</span> RELAP7 Example 10: A loop
   with a core channel and a heat exchanger]
+- [<span class="toc-section-number">10</span> OECD/NRC PSBT: A boiling
+  subchannel with HEM]
 
   [<span class="toc-section-number">1</span> RELAP7 Example 1: A simple pipe flow problem]:
     #relap7-example-1-a-simple-pipe-flow-problem
@@ -37,6 +39,8 @@
     #relap7-example-9-a-heat-exchanger
   [<span class="toc-section-number">9</span> RELAP7 Example 10: A loop with a core channel and a heat exchanger]:
     #relap7-example-10-a-loop-with-a-core-channel-and-a-heat-exchanger
+  [<span class="toc-section-number">10</span> OECD/NRC PSBT: A boiling subchannel with HEM]:
+    #oecdnrc-psbt-a-boiling-subchannel-with-hem
 
 # RELAP7 Example 1: A simple pipe flow problem
 
@@ -1578,3 +1582,83 @@ alt="Temperature distribution at the final time as viewed in Paraview. The color
 time as viewed in Paraview. The color scale is chosen to make the lines
 look nicer, not because of correctness.</figcaption>
 </figure>
+
+# OECD/NRC PSBT: A boiling subchannel with HEM
+
+This example models run **1.2223** of the OECD/NRC PWR Subchannel and
+Bundle Tests (PSBT), Phase I, Exercise 1. Unlike the preceding
+single-phase RELAP7-style examples, `TWO_PHASE_MODEL HEM` selects
+pressure and enthalpy as the primary unknowns. Liquid and vapor share
+velocity and temperature; quality and void fraction are derived from
+equilibrium IF97 properties.
+
+Water flows upward through a uniformly heated channel of length
+$1.555~\text{m}$ and area $107.098~\text{mm}^2$. The inlet pressure is
+$14.71978165~\text{MPa}$ and the incoming temperature is
+$319.6~{}^\circ\text{C}$. The mass flux is
+$3030.555556~\text{kg}/(\text{m}^2\,\text{s})$ and the total power is
+$69.8~\text{kW}$. The hydraulic diameter uses the full wetted perimeter,
+$54.645~\text{mm}$. The Darcy factor $f=0.02$ is an explicit assumption,
+not fitted to the experiment. Heating is deposited directly in the
+fluid; no heat structure or wall-boiling closure is used.
+
+The vertical mesh has 512 elements:
+
+``` c
+// PSBT S1 heated channel, z upward.
+Point(1) = {0, 0, 0};
+Point(2) = {0, 0, 1.555};
+Line(1) = {1, 2};
+Transfinite Curve{1} = 512+1;
+Physical Point("inlet") = {1};
+Physical Point("outlet") = {2};
+Physical Curve("pipe") = {1};
+```
+
+At $z=1.4~\text{m}$, HEM predicts a void fraction of about **0.2438**.
+The report gives **0.311** for the original measured void and **0.296**
+after reprocessing the same measured mixture density with saturated
+liquid and vapor densities. These are not two independent experiments.
+The numerical solution is convergent, but its nominal experimental
+discrepancy remains; this example is not a claim of HEM validation.
+
+The [complete benchmark package] contains source-table citations,
+balance and mesh checks, input/property audits, uncertainty scripts,
+numerical results and detailed discussion. Sources are
+NEA/NSC/DOC(2012)1, Tables 12/13 and 26, and NEA/NSC/R(2015)4, Tables
+3.2.1-1 and AI-1/AI-2.
+
+``` feenox
+# OECD/NRC PSBT Phase I, Exercise 1, S1 run 1.2223.
+PROBLEM thermal_hydraulics TWO_PHASE_MODEL HEM MESH psbt-channel.msh
+g_z = -9.81
+
+length = 1.555
+area = 107.098e-6
+wetted_perimeter = 54.645e-3
+mass_flux = 10.91e6/3600
+power = 69.8e3
+
+# Explicit Darcy factor is assumed, not fitted to the measured void.
+MATERIAL pipe A=area D_h=4*area/wetted_perimeter f=0.02 q=power/(area*length)
+BC inlet p=150.1*98066.5 T=319.6+273.15
+BC outlet mdot=(0-mass_flux*area)
+
+SOLVE_PROBLEM
+
+PRINTF "\# quality and void fraction at z = 1.4 m"
+PRINT %.6f quality(0,0,1.4) void_fraction(0,0,1.4)
+PRINTF "\# published void: measured 0.311, density-recalculated 0.296"
+WRITE_RESULTS
+```
+
+``` terminal
+$ gmsh -v 0 -1 psbt-channel.geo
+$ feenox psbt-channel.fee
+# quality and void fraction at z = 1.4 m
+0.047152    0.243825
+# published void: measured 0.311, density-recalculated 0.296
+$
+```
+
+  [complete benchmark package]: https://github.com/seamplex/feenox/tree/main/tests/oecd-nrc-psbt

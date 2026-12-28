@@ -1,0 +1,24 @@
+# OECD/NRC PSBT Phase I, Exercise 1, S1 run 1.2223.
+PROBLEM thermal_hydraulics TWO_PHASE_MODEL HEM MESH psbt-channel.msh
+
+# g_z = -9.81  # not needed, it is already the default
+
+length = 1.555                 # m
+area = 107.098e-6              # m^2
+wetted_perimeter = 54.645e-3   # m
+mass_flux = 10.91e6/3600       # kg / (m^2 h) -> kg / (m^2 s)
+power = 69.8e3                 # W
+pressure = 150.1               # kg / (cm^2 a) (later to Pa)
+temperature = 319.6            # C (later to K)
+
+# Explicit Darcy factor is assumed, not fitted to the measured void.
+MATERIAL pipe A=area D_h=4*area/wetted_perimeter f=0.02 q=power/(area*length)
+BC inlet p=pressure*98066.5 T=temperature+273.15
+BC outlet mdot=-mass_flux*area
+
+SOLVE_PROBLEM
+
+PRINTF "\# quality and void fraction at z = 1.4 m"
+PRINT %.6f quality(0,0,1.4) void_fraction(0,0,1.4)
+PRINTF "\# published void: measured 0.311, density-recalculated 0.296"
+WRITE_RESULTS

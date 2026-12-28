@@ -1,0 +1,3 @@
+*.msh
+__pycache__/
+results

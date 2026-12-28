@@ -126,3 +126,5 @@
   exchanger](https://seamplex.com/feenox/examples/thermal_hydraulics.html#relap7-example-9-a-heat-exchanger)
   - [RELAP7 Example 10: A loop with a core channel and a heat
   exchanger](https://seamplex.com/feenox/examples/thermal_hydraulics.html#relap7-example-10-a-loop-with-a-core-channel-and-a-heat-exchanger)
+  - [OECD/NRC PSBT: A boiling subchannel with
+  HEM](https://seamplex.com/feenox/examples/thermal_hydraulics.html#oecdnrc-psbt-a-boiling-subchannel-with-hem)

@@ -1,9 +1,18 @@
 # PSBT Phase I, Exercise 1, S1 run 1.2223.
 # NEA/NSC/DOC(2012)1: Tables 12/13 (pp. 29/30), Table 26 (p. 55).
 # NEA/NSC/R(2015)4: Table 3.2.1-1 (p. 43), Tables AI-1/AI-2 (pp. 76/77).
-DEFAULT_ARGUMENT_VALUE 1 thermal-hydraulics-hem-psbt.msh
+DEFAULT_ARGUMENT_VALUE 1 channel.msh
 DEFAULT_ARGUMENT_VALUE 2 64
 DEFAULT_ARGUMENT_VALUE 3 1
+# Multipliers for pressure, mass flux, power, and additive inlet temperature shift [K].
+DEFAULT_ARGUMENT_VALUE 4 1
+DEFAULT_ARGUMENT_VALUE 5 1
+DEFAULT_ARGUMENT_VALUE 6 1
+DEFAULT_ARGUMENT_VALUE 7 0
+# Audit controls; the nominal benchmark keeps the inlet-pressure interpretation.
+DEFAULT_ARGUMENT_VALUE 8 0.02
+DEFAULT_ARGUMENT_VALUE 9 "p=pressure"
+DEFAULT_ARGUMENT_VALUE 10 "mdot=(0-flow)"
 PROBLEM thermal_hydraulics TWO_PHASE_MODEL HEM MESH $1
 g_z = -9.81
 length = 1.555
@@ -11,21 +20,21 @@ area = 107.098e-6
 wetted_perimeter = 54.645e-3
 heated_perimeter = 29.845e-3
 diameter = 4*area/wetted_perimeter
-pressure = 150.1*98066.5
-mass_flux = 10.91e6/3600
+pressure = 150.1*98066.5*$4
+mass_flux = 10.91e6/3600*$5
 flow = mass_flux*area
-power = 69.8e3
-inlet_temperature = 319.6+273.15
+power = 69.8e3*$6
+inlet_temperature = 319.6+273.15+$7
 cells = $2
 orientation = $3
 dx = length/cells
 measurement_z = 1.4
 # Explicit, uncalibrated Darcy factor. Volume II, Appendix AV.1.2 (p. 179)
 # identifies the tabulated pressure as measured at the inlet.
-darcy = 0.02
+darcy = $8
 MATERIAL pipe A=area D_h=diameter P_h=heated_perimeter f=darcy q=power/(area*length)
-BC inlet p=pressure T=inlet_temperature
-BC outlet mdot=(0-flow)
+BC inlet $9 T=inlet_temperature
+BC outlet $10
 SOLVE_PROBLEM
 
 # Recover the incoming stream enthalpy before the heated inlet half-cell.

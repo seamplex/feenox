@@ -273,7 +273,8 @@
        limits; fixture uses tighter SNES tolerances, not altered defaults.
        Independent EOS/experimental benchmark validation remains open
      - PSBT Phase I, Exercise 1, S1 run 1.2223 now has a source-attributed
-       experimental fixture and separate measured/density-recalculated
+       [dedicated benchmark package](tests/oecd-nrc-psbt/README.md)
+       with inputs, scripts, results, discussion and separate measured/density-recalculated
        void/quality references from NEA/NSC/R(2015)4 Tables AI-1/AI-2.
        Published geometry, upward flow, operating pressure, inlet
        temperature, mass flux and total power are preserved; f=0.02 is
@@ -292,8 +293,21 @@
        are audited. Independent iapws IF97 checks of both 513-node pressure
        profiles agree to roundoff; PSBT inlet/saturation/mixture reference
        states are retained in module-local property tests.
-       Pressure/friction/power sensitivities do not uniquely explain the
-       mismatch; combined input/measurement uncertainty analysis remains open
+       Combined pressure/flow/power/temperature input-range analysis now
+       solves all 81 three-level combinations at N=512/1024, retaining
+       all physical checks. The finest sampled void envelope is
+       [0.1682544830,0.3099743896], nominal 0.2434012101, with maximum
+       mesh correction 0.000477553. Four-grid regressions retain both
+       input-envelope endpoints. This exploratory input box has no assigned
+       probability; input distributions/correlations are unavailable.
+       It overlaps an illustrative [0.281,0.341] band around measured
+       0.311 using the report's initial 0.030 absolute CT uncertainty.
+       Recalculated 0.296 is a saturation-density reprocessing of the same
+       measurement, not independent data; a shared-pressure sensitivity
+       still gives residuals crossing zero. Do not combine density/void
+       uncertainties twice or add masking bias as independent random noise.
+       Nominal disagreement persists; statistical uncertainty propagation
+       and experimental validation require better measurement/input metadata
    - add slip, drift-flux and other advanced closures afterward
  * thermal-hydraulics dump and restart
    - verify equivalence between uninterrupted and restarted transients

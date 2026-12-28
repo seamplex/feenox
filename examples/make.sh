@@ -81,6 +81,7 @@ for i in hello          \
          relap-example8-pump-loop      \
          relap-example9-heat-exchanger \
          relap-example10-natural-loop  \
+         psbt-channel                 \
   ; do
   in=${i}.fee
   in_yaml=${i}.yaml

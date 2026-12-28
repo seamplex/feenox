@@ -69,7 +69,12 @@ EOF
 
 # these links are needed for make dist-check
 rm -f auto_links.m4
-for i in tests/*.sh tests/*.fee tests/*.geo tests/*.msh tests/*.dat tests/*.ref tests/*.vtk tests/reed*.csv tests/*.inp; do
+for i in tests/*.sh tests/*.fee tests/*.geo tests/*.msh tests/*.dat tests/*.ref tests/*.vtk tests/reed*.csv tests/*.inp \
+         tests/oecd-nrc-psbt/*.sh tests/oecd-nrc-psbt/*.awk tests/oecd-nrc-psbt/*.py \
+         tests/oecd-nrc-psbt/*.fee tests/oecd-nrc-psbt/*.geo tests/oecd-nrc-psbt/*.dat \
+         tests/oecd-nrc-psbt/*.md tests/oecd-nrc-psbt/results/*.dat \
+         tests/oecd-nrc-psbt/results/profiles/*.dat; do
+ if [ ! -f "${i}" ]; then continue; fi
  echo "AC_CONFIG_LINKS([${i}:${i}])" >> auto_links.m4
 done
 
