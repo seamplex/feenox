@@ -232,6 +232,44 @@ it is not an independent EOS or pressure-drop benchmark, nor experimental
 HEM validation. Independent benchmark validation of the broader model
 remains open.
 
+[`thermal-hydraulics-hem-momentum.fee`](../tests/thermal-hydraulics-hem-momentum.fee)
+checks a finite-pressure-drop adiabatic mixture channel against a separately
+integrated continuum momentum reference. The 2 m channel has entering
+pressure 1 MPa, constant enthalpy 1.5 MJ/kg, area 0.01 m2, diameter 0.1 m
+and Darcy factor 0.02; prescribed flows are 5 and 15 kg/s.
+With mass flux `G=mdot/A` and `v(p)=1/rho(p,h)`, the independent balance is
+`(1+G^2*dv/dp)*dp/ds = -f*G^2*v/(2*D)`. Integration in pressure gives
+
+```text
+s = 2*D/(f*G^2) * [integral(p,p_in,rho(P,h)*dP)
+                   - G^2*log(rho(p_in,h)/rho(p,h))]
+```
+
+The module-local reference program
+[`momentum.c`](../src/pdes/thermal_hydraulics/tests/momentum.c) uses GSL
+quadrature and bounded scalar inversion, without the pipe residual or
+Jacobian. It reuses the checked IF97 density closure: this is independent
+momentum integration, not independent EOS validation.
+The checked-in [pressure table](../tests/thermal-hydraulics-hem-momentum.dat)
+contains 65 common stations. Regenerate it from the repository root with
+`make -C src pdes/thermal_hydraulics/tests/momentum`, followed by
+`./src/pdes/thermal_hydraulics/tests/momentum --generate > tests/thermal-hydraulics-hem-momentum.dat`.
+`make -C src check-thermal-hydraulics-momentum` validates the table to
+`1e-8` Pa using a different quadrature rule (31 rather than 61 points).
+At 15 kg/s, omitting acceleration raises the reference outlet pressure
+by 7895.71 Pa, so the test is not a constant-density/friction-only limit.
+
+Thirty-two solver runs refine `N=8,16,32,64` in both flow directions and
+element orientations. Maximum whole-profile and outlet pressure errors
+must shrink with ratios in `[0.2,0.3]`, approximately second order, and
+finish below 0.001 Pa. Finest errors are about `1.97e-7` Pa at 5 kg/s
+and below `4.46e-4` Pa at 15 kg/s. Every grid retains `1e-7` mass-flow,
+adiabatic-enthalpy and normalized segment momentum checks, positive density,
+mixture states and monotonically decreasing streamwise pressure.
+This fixture tightens SNES absolute/relative tolerances to `1e-12`, as in
+the existing pressure-driven test, to resolve the small spatial errors;
+production solver defaults and physical acceptance limits are unchanged.
+
 [`thermal-hydraulics-hem-saturation.fee`](../tests/thermal-hydraulics-hem-saturation.fee)
 verifies solver-level saturated-liquid/vapor and near-endpoint entering states,
 with qualities `0`, `1e-8`, `1-1e-8` and `1`, in both flow directions.

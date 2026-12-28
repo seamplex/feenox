@@ -260,6 +260,18 @@
        checks retain 1e-7 limits; pressure stays within 1 Pa of 1 MPa.
        This resolves an analytic energy/onset check, not EOS/pressure
        benchmark or experimental validation of the broader HEM model
+     - independent continuum momentum integration verified for an adiabatic
+       2 m mixture channel at 1 MPa, h=1.5 MJ/kg, mdot=5/15 kg/s:
+       pressure-domain quadrature includes Darcy friction and acceleration,
+       with checked IF97 density but no pipe residual/Jacobian.
+       Module-local reference regeneration and a second quadrature rule
+       validate a 65-station pressure table to 1e-8 Pa.
+       Thirty-two N=8/16/32/64 runs in both directions/orientations give
+       second-order profile/outlet errors, finest below 0.001 Pa;
+       omitting acceleration changes the 15 kg/s outlet by 7895.71 Pa.
+       Mass, adiabatic energy and segment momentum checks retain 1e-7
+       limits; fixture uses tighter SNES tolerances, not altered defaults.
+       Independent EOS/experimental benchmark validation remains open
    - add slip, drift-flux and other advanced closures afterward
  * thermal-hydraulics dump and restart
    - verify equivalence between uninterrupted and restarted transients

@@ -1,0 +1,14 @@
+# Adiabatic finite-pressure-drop mixture channel; continuum reference is external.
+DEFAULT_ARGUMENT_VALUE 1 thermal-hydraulics-hem-heated.msh
+DEFAULT_ARGUMENT_VALUE 2 inlet
+DEFAULT_ARGUMENT_VALUE 3 outlet
+DEFAULT_ARGUMENT_VALUE 4 5
+PROBLEM thermal_hydraulics TWO_PHASE_MODEL HEM MESH $1
+g_z = 0
+snes_atol = 1e-12
+snes_rtol = 1e-12
+MATERIAL pipe A=0.01 D_h=0.1 f=0.02
+BC $2 p=1e6 h=1.5e6
+BC $3 mdot=(0-$4)
+SOLVE_PROBLEM
+PRINT_FUNCTION p h rho quality mdot FORMAT %.15g

@@ -148,6 +148,87 @@ done
 rm -f "${benchmark_mesh}"
 trap - EXIT HUP INT TERM
 
+checkhemmomentumbenchmark() {
+  echo "Checking independent HEM momentum benchmark: orientation=$1 direction=$2 flow=$3"
+  orientation=$1
+  reverse=$2
+  flow=$3
+  entering=inlet
+  leaving=outlet
+  if [ "${reverse}" = 1 ]; then entering=outlet; leaving=inlet; fi
+  levels=$(
+    for cells in 8 16 32 64; do
+      gmsh -v 0 -1 -setnumber N "${cells}" -setnumber Orientation "${orientation}" \
+        "${dir}/thermal-hydraulics-hem-heated.geo" -o "${momentum_mesh}" || exit $?
+      fields=$(${feenox} "${dir}/thermal-hydraulics-hem-momentum.fee" \
+        "${momentum_mesh}" "${entering}" "${leaving}" "${flow}") || exit $?
+      printf '%s\n' "${fields}" | awk -v n="${cells}" -v reverse="${reverse}" \
+        -v orientation="${orientation}" -v flow="${flow}" '
+        function abs(x) {return x<0 ? -x : x}
+        function numeric(x) {return x ~ /^[+-]?([0-9]+[.]?[0-9]*|[.][0-9]+)([eE][+-]?[0-9]+)?$/}
+        FNR==NR {
+          if(NF!=3 || $1!=(NR-1)/32) bad=1
+          for(j=1;j<=NF;j++) if(!numeric($j)) bad=1
+          reference[NR-1]=flow==5 ? $2 : $3
+          references++
+          next
+        }
+        {
+          if(NF!=8) bad=1
+          for(j=1;j<=NF;j++) if(!numeric($j)) bad=1
+          s=reverse ? 2-$1 : $1
+          i=int(s*n/2+0.5)
+          if(i<0 || i>n || seen[i]++ || abs(s-2*i/n)>1e-9 ||
+             $2!=0 || $3!=0) bad=1
+          p[i]=$4; rho[i]=$6; count++
+          if(abs($8/(flow*(1-2*reverse)*(1-2*orientation))-1)>1e-7 ||
+             abs($5/1.5e6-1)>1e-7 || $6<=0 || !($7>0 && $7<1) ||
+             $4<8e5 || $4>1e6+1e-6) bad=1
+        }
+        END {
+          dx=2/n
+          for(i=0;i<=n;i++) {
+            if(!seen[i]) bad=1
+            error=abs(p[i]-reference[i*64/n])
+            if(error>maximum) maximum=error
+            if(i>0) {
+              mean=(rho[i-1]+rho[i])/2
+              friction=0.02*dx/0.1*flow^2/(2*mean*0.01^2)
+              acceleration=flow^2/0.01^2*(1/rho[i]-1/rho[i-1])
+              momentum+=abs(p[i-1]-p[i]-friction-acceleration)/1000
+              if(p[i]>=p[i-1]) bad=1
+            }
+          }
+          if(references!=65 || count!=n+1 || abs(p[0]-1e6)>1e-6 ||
+             momentum>1e-7 || maximum<=0) bad=1
+          if(bad) {print "invalid momentum benchmark at N=" n > "/dev/stderr"; exit 1}
+          printf "%d %.15g %.15g\n",n,maximum,abs(p[n]-reference[64])
+        }
+      ' "${dir}/thermal-hydraulics-hem-momentum.dat" - || exit $?
+    done
+  ) || exit $?
+  printf '%s\n' "${levels}"
+  printf '%s\n' "${levels}" | awk '
+    {
+      if(NF!=3 || $1!=8*2^(NR-1) || $2<=0 || $3<=0) bad=1
+      if(NR>1 && ($2/profile<0.2 || $2/profile>0.3 ||
+                  $3/outlet<0.2 || $3/outlet>0.3)) bad=1
+      profile=$2; outlet=$3
+    }
+    END {exit(bad || NR!=4 || profile>0.001 || outlet>0.001)}
+  ' || { echo "HEM continuum momentum refinement failure: ${levels}"; exit 1; }
+}
+momentum_mesh=$(mktemp "${TMPDIR:-/tmp}/feenox-hem-momentum-XXXXXX.msh") || exit $?
+trap 'rm -f "${momentum_mesh}"' EXIT
+trap 'exit 1' HUP INT TERM
+for orientation in 0 1; do
+  for reverse in 0 1; do
+    for flow in 5 15; do checkhemmomentumbenchmark "${orientation}" "${reverse}" "${flow}"; done
+  done
+done
+rm -f "${momentum_mesh}"
+trap - EXIT HUP INT TERM
+
 checkhempressure() {
   echo "Checking pressure-driven HEM pipe: $*"
   result=$(${feenox} "${dir}/thermal-hydraulics-hem-pressure.fee" "$@") || exit $?
