@@ -137,10 +137,17 @@
          ratios 0.514--0.622 and bounded sampled phase-arrival changes.
          All original 30 trajectories and 64 mixture-refinement cases pass,
          now also checking every segment's transient momentum balance
-       - liquid +200 kJ/kg splitting-step mesh refinement remains open:
+       - liquid +200 kJ/kg splitting-step coarse mesh refinement fails:
          N=8/16/32/64 gives a finest junction mean correction of 2576 J/kg
          (limit 2500), and upper-outlet arrival changes from 13.8 to 14.4 s
-         (limit 0.4 s); do not enable this failing mesh check or relax limits
+         (limit 0.4 s). The finer N=32/64/128/256 sequence passes in both
+         orientations at unchanged dt=0.025 s and physical limits:
+         correction ratios 0.575012--0.788046, largest finest mean
+         correction 883.093 J/kg, final corrections zero at printed
+         precision; mixture arrivals 5.6/5.8 s at the junction,
+         14.8/15.2 s at the upper outlet and 10.4/10.4 s at the lower.
+         Retain the finer mesh check; independent time/mesh refinement
+         is now verified for this liquid-to-mixture splitting case
        - liquid condensation splitting with h=764 kJ/kg and a -200 kJ/kg
          entering step now completes through 24 s at N=16, dt=0.2 s in
          both orientations. A guarded first-iteration backward-Euler
@@ -171,8 +178,19 @@
          and 8.2/8.4 s at the lower outlet. Retain the finer mesh check,
          not the failing coarse one; condensation independent time/mesh
          refinement is verified for this case.
-         Other condensation/vapor tee
-         refinements are not enabled, and high-throughput liquid trials
+         Other condensation configurations remain open.
+       - vapor-endpoint splitting refinement passes both orientations:
+         h=2.6 MJ/kg with +300 kJ/kg enters vapor, and h=2.9 MJ/kg
+         with -300 kJ/kg enters mixture. Thirty-two runs through 2 s,
+         sampled every 0.02 s, independently refine time at N=16,
+         dt=0.02/0.01/0.005/0.0025 s and mesh N=8/16/32/64 at dt=0.0025 s.
+         Time/mesh ratios are 0.621775--0.756984/0.512423--0.620025;
+         finest mean corrections at most 626.840/211.967 J/kg, final
+         corrections zero at printed precision. Finest-pair phase arrivals
+         coincide: 0.26/0.32/0.28 s into vapor and 0.24/0.28/0.26 s
+         into mixture at junction/upper/lower outlets. All physical and
+         Newton limits retained. Other vapor mixing/heating/cooling
+         configurations remain open, and high-throughput liquid trials
          also exposed Newton failures. No tolerances or physical limits relaxed
      - transient pressure-driven parallel split/rejoin verifies solved flow
        redistribution under pressure, enthalpy, heat-source and resistance
@@ -232,6 +250,16 @@
          retains all physical and enthalpy/phase-arrival checks. Original
          coarse-grid corrections still grow; no tolerance relaxation or projection
    - add benchmark validation as the implementation matures
+     - independent analytic heated-channel energy/onset verification passes:
+       L=2 m, p_in=1 MPa, h_in=400 kJ/kg, mdot=0.01 kg/s,
+       A=0.01 m2, q=250000 W/m3 gives h(s)=400000+250000*s J/kg
+       and boiling onset 1.45073137734 m from tabulated IF97 h_f.
+       N=16/32/64/128 in both flow directions/element orientations:
+       enthalpy/onset errors halve, finest 1953.12504 J/kg/0.00781250035 m,
+       within 2000 J/kg/0.008 m. Mass, full-power and segment momentum
+       checks retain 1e-7 limits; pressure stays within 1 Pa of 1 MPa.
+       This resolves an analytic energy/onset check, not EOS/pressure
+       benchmark or experimental validation of the broader HEM model
    - add slip, drift-flux and other advanced closures afterward
  * thermal-hydraulics dump and restart
    - verify equivalence between uninterrupted and restarted transients

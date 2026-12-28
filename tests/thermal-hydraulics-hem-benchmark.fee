@@ -1,0 +1,11 @@
+# Low-pressure-drop heated channel for an independent continuum energy reference.
+DEFAULT_ARGUMENT_VALUE 1 thermal-hydraulics-hem-heated.msh
+DEFAULT_ARGUMENT_VALUE 2 inlet
+DEFAULT_ARGUMENT_VALUE 3 outlet
+PROBLEM thermal_hydraulics TWO_PHASE_MODEL HEM MESH $1
+g_z = 0
+MATERIAL pipe A=0.01 D_h=0.1 f=0.02 q=2.5e5
+BC $2 p=1e6 h=4e5
+BC $3 mdot=(0-0.01)
+SOLVE_PROBLEM
+PRINT_FUNCTION p h rho quality mdot FORMAT %.15g

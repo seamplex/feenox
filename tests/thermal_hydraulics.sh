@@ -68,6 +68,86 @@ checkhem inlet outlet "T=500 mdot=0.3" 3e6
 checkhem inlet outlet "T=400 mdot=0.3" 1e6 "f=0.02" "T_guess(x,y,z)=300"
 checkhem inlet outlet "T=400 mdot=0.3" 1e6 "f=0.02" "p_guess(x,y,z)=2e6"
 
+checkhembenchmark() {
+  echo "Checking independent HEM heated-channel benchmark: orientation=$1 direction=$2"
+  orientation=$1
+  reverse=$2
+  entering=inlet
+  leaving=outlet
+  if [ "${reverse}" = 1 ]; then entering=outlet; leaving=inlet; fi
+  levels=$(
+    for cells in 16 32 64 128; do
+      gmsh -v 0 -1 -setnumber N "${cells}" -setnumber Orientation "${orientation}" \
+        "${dir}/thermal-hydraulics-hem-heated.geo" -o "${benchmark_mesh}" || exit $?
+      fields=$(${feenox} "${dir}/thermal-hydraulics-hem-benchmark.fee" \
+        "${benchmark_mesh}" "${entering}" "${leaving}") || exit $?
+      printf '%s\n' "${fields}" | awk -v n="${cells}" -v reverse="${reverse}" \
+        -v orientation="${orientation}" '
+        function abs(x) {return x<0 ? -x : x}
+        function numeric(x) {return x ~ /^[+-]?([0-9]+[.]?[0-9]*|[.][0-9]+)([eE][+-]?[0-9]+)?$/}
+        {
+          if(NF!=8) bad=1
+          for(j=1;j<=NF;j++) if(!numeric($j)) bad=1
+          s=reverse ? 2-$1 : $1
+          i=int(s*n/2+0.5)
+          if(i<0 || i>n || seen[i]++ || abs(s-2*i/n)>1e-9 ||
+             $2!=0 || $3!=0) bad=1
+          p[i]=$4; h[i]=$5; rho[i]=$6; q[i]=$7; count++
+          if(abs($8/(0.01*(1-2*reverse)*(1-2*orientation))-1)>1e-7 ||
+             abs($4-1e6)>1 || $6<=0 || $7<0 || $7>1) bad=1
+        }
+        END {
+          # Continuum energy balance and an independently tabulated IF97 liquid endpoint.
+          slope=2.5e5*0.01/0.01
+          onset_reference=(762682.84433541063-4e5)/slope
+          dx=2/n
+          for(i=0;i<=n;i++) {
+            if(!seen[i]) bad=1
+            error=abs(h[i]-(4e5+slope*dx*i))
+            if(error>maximum) maximum=error
+            if(q[i]>0 && q[i]<1) {
+              if(!mixture++) first=i
+            }
+            if(i>0) {
+              mean=(rho[i-1]+rho[i])/2
+              drop=0.02*dx/0.1*0.01^2/(2*mean*0.01^2)
+              drop+=0.01^2/0.01^2*(1/rho[i]-1/rho[i-1])
+              momentum+=abs(p[i-1]-p[i]-drop)/1000
+            }
+          }
+          if(count!=n+1 || mixture<2 || q[0]!=0 || !(q[n]>0 && q[n]<1) ||
+             abs(0.01*(h[n]-4e5)-5000)/5000>1e-7 || momentum>1e-7 ||
+             abs(maximum-slope*dx/2)>0.01) bad=1
+          gradient=(q[first+1]-q[first])/dx
+          if(!(gradient>0)) bad=1
+          if(bad) {print "invalid heated-channel benchmark at N=" n > "/dev/stderr"; exit 1}
+          onset=first*dx-q[first]/gradient
+          if(!(onset>0 && onset<2)) exit 1
+          printf "%d %.15g %.15g\n",n,maximum,abs(onset-onset_reference)
+        }
+      ' || exit $?
+    done
+  ) || exit $?
+  printf '%s\n' "${levels}"
+  printf '%s\n' "${levels}" | awk '
+    {
+      if(NF!=3 || $1!=16*2^(NR-1) || $2<=0 || $3<=0) bad=1
+      if(NR>1 && ($2/enthalpy<0.49 || $2/enthalpy>0.51 ||
+                  $3/onset<0.49 || $3/onset>0.51)) bad=1
+      enthalpy=$2; onset=$3
+    }
+    END {exit(bad || NR!=4 || enthalpy>2000 || onset>0.008)}
+  ' || { echo "HEM analytic enthalpy/saturation-onset refinement failure: ${levels}"; exit 1; }
+}
+benchmark_mesh=$(mktemp "${TMPDIR:-/tmp}/feenox-hem-benchmark-XXXXXX.msh") || exit $?
+trap 'rm -f "${benchmark_mesh}"' EXIT
+trap 'exit 1' HUP INT TERM
+for orientation in 0 1; do
+  for reverse in 0 1; do checkhembenchmark "${orientation}" "${reverse}"; done
+done
+rm -f "${benchmark_mesh}"
+trap - EXIT HUP INT TERM
+
 checkhempressure() {
   echo "Checking pressure-driven HEM pipe: $*"
   result=$(${feenox} "${dir}/thermal-hydraulics-hem-pressure.fee" "$@") || exit $?
@@ -525,10 +605,29 @@ for reversed in 0 1; do
     if [ "${initial_phase}" = 2 ]; then
       tee_time_scale=5
       tee_mesh_scale=4
-    elif [ "${tee_mode}" = 1 ]; then
-      # Liquid-to-mixture splitting-step mesh accuracy remains open.
-      tee_refinement_axes=time
     fi
+    if [ "${tee_mode}" = 1 ]; then tee_mesh_scale=4; fi
+    checkhemteerefinement
+  done
+done
+tee_time_scale=1
+tee_mesh_scale=1
+tee_mesh_timestep=0.0025
+tee_sample_interval=0.02
+tee_refinement_end=2
+tee_mode=1
+tee_heat=0
+tee_refinement_axes="time mesh"
+for reversed in 0 1; do
+  tee_orientation=1
+  if [ "${reversed}" = 1 ]; then tee_orientation="(0-1)"; fi
+  for physical in "2.6e6 3e5 2 1 1" "2.9e6 (0-3e5) 1 2 -1"; do
+    set -- ${physical}
+    tee_base=$1
+    tee_jump=$2
+    initial_phase=$3
+    final_phase=$4
+    expected_change=$5
     checkhemteerefinement
   done
 done

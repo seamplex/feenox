@@ -205,6 +205,33 @@ pressure/phase benchmark or experimental validation. In the current cases the
 is about 0.003125 m. Meshes are generated in a temporary file and cleaned up
 by the test runner.
 
+[`thermal-hydraulics-hem-benchmark.fee`](../tests/thermal-hydraulics-hem-benchmark.fee)
+adds an independent analytic energy/saturation-onset reference for a 2 m
+heated channel. Entering pressure is 1 MPa, entering enthalpy 400 kJ/kg,
+mass flow 0.01 kg/s, area 0.01 m2 and volumetric heating 250000 W/m3.
+The continuum balance gives `h(s)=400000+250000*s` J/kg, outlet enthalpy
+900 kJ/kg and total power 5000 W. The independently tabulated IF97
+liquid endpoint `h_f=762682.84433541063` J/kg predicts boiling onset
+at 1.45073137734 m from the entering endpoint. The pressure variation
+is only about 0.014 Pa; every grid must stay within 1 Pa of the prescribed
+pressure, bounding the isobaric-reference approximation.
+
+Sixteen runs refine `N=16,32,64,128` in both physical flow directions
+and both element orientations. Onset is extrapolated from the first two
+unclipped mixture qualities, not read from the first clipped mesh node.
+The maximum continuum enthalpy error and absolute onset error must
+each shrink with ratios in `[0.49,0.51]`; finest errors must be below
+2000 J/kg and 0.008 m. Measured finest errors are 1953.12504 J/kg and
+0.00781250035 m. These expose the first-order heated inlet half-cell
+offset rather than hiding it in a discrete reference.
+Every grid also checks the full-power balance and mass flow at `1e-7`,
+summed absolute segment momentum residuals normalized by 1000 Pa at
+`1e-7`, positive density and liquid-to-mixture endpoint states.
+This is analytic verification of energy transport and saturation onset;
+it is not an independent EOS or pressure-drop benchmark, nor experimental
+HEM validation. Independent benchmark validation of the broader model
+remains open.
+
 [`thermal-hydraulics-hem-saturation.fee`](../tests/thermal-hydraulics-hem-saturation.fee)
 verifies solver-level saturated-liquid/vapor and near-endpoint entering states,
 with qualities `0`, `1e-8`, `1-1e-8` and `1`, in both flow directions.
@@ -604,6 +631,17 @@ at both observation points on the finest pair. The splitting time pair
 gives connection arrivals 5.0/5.2 s and branch-outlet arrivals 13.0/13.0 s
 and 9.2/9.4 s.
 
+Eight additional mesh runs verify liquid-to-mixture splitting with the
+same 760 kJ/kg initial state and `+200` kJ/kg entering step, using
+`N=32,64,128,256` at dt=0.025 s in both orientations. Correction ratios
+are 0.575012--0.788046; the largest finest-pair mean correction is
+883.093 J/kg, and final corrections are zero at the printed precision.
+Finest-pair mixture arrivals are 5.6/5.8 s at the connection,
+14.8/15.2 s at the upper outlet and 10.4/10.4 s at the lower outlet.
+The largest arrival shift meets the unchanged 0.4 s bound. Together
+with the retained time sequence, this resolves the splitting case's
+independent time/mesh refinement gap without solver or tolerance changes.
+
 Eight further runs verify mixture-to-liquid condensation splitting in
 both orientations. They start at 764 kJ/kg with a `-200` kJ/kg
 entering-enthalpy step, retaining the same flows, 24 s window and 0.2 s
@@ -629,6 +667,23 @@ and mesh refinement of the retained condensation case, not a universal
 pointwise order or validation against an independent physical benchmark.
 The finer meshes are substantially more expensive than the time sequence.
 
+Thirty-two further splitting runs verify both crossings of the vapor
+saturation endpoint, in both element orientations. Mixture-to-vapor
+starts at 2.6 MJ/kg with a `+300` kJ/kg entering step; vapor-to-mixture
+starts at 2.9 MJ/kg with a `-300` kJ/kg step. The same 0.1/0.2 kg/s
+branch rates apply. Histories run through 2 s on common 0.02 s samples.
+Time refinement uses `N=16`, dt=0.02/0.01/0.005/0.0025 s; mesh
+refinement uses `N=8,16,32,64` at dt=0.0025 s.
+Time correction ratios are 0.621775--0.756984 and mesh ratios
+0.512423--0.620025. The largest finest mean corrections are
+626.840 J/kg in time and 211.967 J/kg in mesh; final corrections
+are zero at printed precision. Finest-pair phase arrivals coincide:
+mixture-to-vapor at 0.26/0.32/0.28 s and vapor-to-mixture at
+0.24/0.28/0.26 s for the connection/upper/lower outlets.
+All initial/final phase, balance, momentum, timestep and Newton checks
+retain their existing limits. This verifies these entering-step cases,
+not all heated/cooled vapor mixing configurations or an independent benchmark.
+
 All startup, network/junction mass and energy, segment momentum and
 timestep limits remain unchanged. The original 30 tee trajectories and
 64 mixture-refinement runs also pass with the added momentum check.
@@ -639,10 +694,11 @@ every accepted Newton solve also has a monitored residual norm below `1e-7`.
 
 The larger tee matrix is **not** accepted:
 
-- The splitting step above passes time refinement, but mesh refinement at
+- Liquid-to-mixture splitting mesh refinement at
   `N=8,16,32,64` still gives a 2576 J/kg finest junction mean correction,
   above 2500 J/kg. The upper-outlet phase arrival shifts from 13.8 to
-  14.4 s, above the 0.4 s bound. The failing mesh check is not enabled.
+  14.4 s, above the 0.4 s bound. The finer accepted sequence above
+  replaces this failing coarse check.
 - Condensation splitting mesh refinement at `N=8,16,32,64`, dt=0.025 s,
   fails in both orientations despite passing all physical and Newton checks.
   The upper-outlet finest mean correction is 3459.65 J/kg, above 2500 J/kg;
@@ -651,7 +707,7 @@ The larger tee matrix is **not** accepted:
   Enthalpy correction ratios shrink (0.572413--0.756304), but these
   resolution/arrival failures require the finer accepted sequence above;
   the coarse sequence is not enabled.
-- Remaining condensation and vapor phase-crossing tee cases are not verified.
+- Other condensation and vapor phase-crossing tee configurations are not verified.
   Exploratory liquid cases with tenfold prescribed flows
   also exposed Newton failures; they are not part of the accepted subset.
 
@@ -675,9 +731,9 @@ the same input and mesh; remove the temporary mesh afterward. Both
 orientations retain all startup, network/junction mass and energy, segment
 momentum and timestep limits. Final residual norms are below `2e-12`,
 with zero replay mismatch, and the junction and both outlets become liquid.
-Condensation time and mesh refinement now pass for this case.
-The liquid-step spatial accuracy gap and remaining phase-crossing cases
-remain open before claiming the full tee phase-crossing matrix.
+Condensation and liquid-to-mixture splitting time and mesh refinement now
+pass for the retained cases. Remaining phase-crossing cases remain open
+before claiming the full tee phase-crossing matrix.
 
 The original frozen condensation trajectory identified a nonlinear globalization
 problem rather than a residual roundoff floor: its residual norm was
