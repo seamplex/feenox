@@ -229,6 +229,98 @@ done
 rm -f "${momentum_mesh}"
 trap - EXIT HUP INT TERM
 
+checkhempsbt() {
+  echo "Comparing HEM with PSBT run 1.2223: orientation=$1"
+  orientation=$1
+  sign=1
+  if [ "${orientation}" = 1 ]; then sign="(0-1)"; fi
+  psbt_levels=$(
+    for cells in 64 128 256 512; do
+      gmsh -v 0 -1 -setnumber N "${cells}" -setnumber Orientation "${orientation}" \
+        -setnumber PipeLength 1.555 -setnumber Vertical 1 \
+        "${dir}/thermal-hydraulics-hem-heated.geo" -o "${psbt_mesh}" || exit $?
+      fields=$(${feenox} "${dir}/thermal-hydraulics-hem-psbt.fee" \
+        "${psbt_mesh}" "${cells}" "${sign}") || exit $?
+      printf '%s\n' "${fields}" | awk -v n="${cells}" '
+        function abs(x) {return x<0 ? -x : x}
+        function numeric(x) {return x ~ /^[+-]?([0-9]+[.]?[0-9]*|[.][0-9]+)([eE][+-]?[0-9]+)?$/}
+        FNR==NR {
+          if($1 ~ /^#/) next
+          if(NF!=5) bad=1
+          for(j=1;j<=NF;j++) if(!numeric($j)) bad=1
+          z=$1; measured=$2; recalculated=$3; reported_quality=$4; recalculated_quality=$5
+          if(!(z>0 && z<1.555 && measured>0 && measured<1 &&
+               recalculated>0 && recalculated<1)) bad=1
+          references++
+          next
+        }
+        {
+          row++
+          for(j=1;j<=NF;j++) if(!numeric($j)) bad=1
+          if(row==1) {
+            if(NF!=5 || $1!=n || $5!=0) bad=1
+            for(j=2;j<=4;j++) if($j<0 || $j>1e-7) bad=1
+          } else if(row==2) {
+            if(NF!=8 || abs($1-z)>1e-12 || $2<=$3 ||
+               abs($2-150.1*98066.5)>1e-6 || $4>=$5 || $6<=0 ||
+               !($7>0 && $7<1 && $8>0 && $8<1)) bad=1
+            outlet_pressure=$3; quality=$7; void=$8
+          } else bad=1
+        }
+        END {
+          if(bad || references!=1 || row!=2) {
+            print "invalid PSBT reference/output at N=" n > "/dev/stderr"; exit 1
+          }
+          # Experimental differences are reported, not used as numerical tolerances.
+          printf "%d %.15g %.15g %.15g %.15g %.15g %.15g %.15g\n",
+            n,void,quality,outlet_pressure,void-measured,void-recalculated,
+            quality-reported_quality,quality-recalculated_quality
+        }
+      ' "${dir}/thermal-hydraulics-hem-psbt.dat" - || exit $?
+    done
+  ) || exit $?
+  echo "N alpha_HEM quality_HEM p_out[Pa] delta_alpha_measured delta_alpha_recalculated delta_quality_reported delta_quality_recalculated"
+  printf '%s\n' "${psbt_levels}"
+  printf '%s\n' "${psbt_levels}" | awk '
+    function abs(x) {return x<0 ? -x : x}
+    {
+      if(NF!=8 || $1!=64*2^(NR-1)) bad=1
+      if(NR>1) {
+        correction=abs($2-previous)
+        if(correction<=0) bad=1
+        if(NR>2 && (correction/last<0.35 || correction/last>0.8)) bad=1
+        last=correction
+      }
+      previous=$2
+    }
+    END {exit(bad || NR!=4 || correction>0.001)}
+  ' || { echo "HEM PSBT void mesh-refinement failure: ${psbt_levels}"; exit 1; }
+}
+psbt_mesh=$(mktemp "${TMPDIR:-/tmp}/feenox-hem-psbt-XXXXXX.msh") || exit $?
+trap 'rm -f "${psbt_mesh}"' EXIT
+trap 'exit 1' HUP INT TERM
+for orientation in 0 1; do
+  checkhempsbt "${orientation}"
+  if [ "${orientation}" = 0 ]; then
+    psbt_reference=${psbt_levels}
+  else
+    printf '%s\nEND_REFERENCE\n%s\n' "${psbt_reference}" "${psbt_levels}" | awk '
+      function abs(x) {return x<0 ? -x : x}
+      /^END_REFERENCE$/ {phase=1; next}
+      !phase {n++; for(i=1;i<=NF;i++) reference[n,i]=$i; next}
+      {
+        m++
+        if(NF!=8) bad=1
+        for(i=1;i<=NF;i++)
+          if(abs($i-reference[m,i])>1e-10*(1+abs(reference[m,i]))) bad=1
+      }
+      END {exit(bad || n!=4 || m!=4)}
+    ' || { echo "HEM PSBT element-orientation mismatch"; exit 1; }
+  fi
+done
+rm -f "${psbt_mesh}"
+trap - EXIT HUP INT TERM
+
 checkhempressure() {
   echo "Checking pressure-driven HEM pipe: $*"
   result=$(${feenox} "${dir}/thermal-hydraulics-hem-pressure.fee" "$@") || exit $?

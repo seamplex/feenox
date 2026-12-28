@@ -272,6 +272,28 @@
        Mass, adiabatic energy and segment momentum checks retain 1e-7
        limits; fixture uses tighter SNES tolerances, not altered defaults.
        Independent EOS/experimental benchmark validation remains open
+     - PSBT Phase I, Exercise 1, S1 run 1.2223 now has a source-attributed
+       experimental fixture and separate measured/density-recalculated
+       void/quality references from NEA/NSC/R(2015)4 Tables AI-1/AI-2.
+       Published geometry, upward flow, operating pressure, inlet
+       temperature, mass flux and total power are preserved; f=0.02 is
+       an explicit, uncalibrated assumption. The input audit identifies
+       the pressure as measured at the inlet and corrects the initial
+       outlet-pressure approximation. Eight N=64/128/256/512 runs in both element orientations
+       pass physical balances and void refinement: finest correction
+       0.00084318366 (limit 0.001), finest HEM void/quality
+       0.2438248024/0.04715183141. Void differs from measured 0.311 by
+       -0.0671752 and recalculated 0.296 by -0.0521752; these differences
+       are reported, not hidden by an experimental acceptance tolerance.
+       Numerical convergence is verified; experimental agreement and
+       broader independent EOS validation remain open, along with
+       assessment of slip/non-equilibrium and the unmeasured friction factor.
+       Published total-power/adiabatic assumptions and measurement definitions
+       are audited. Independent iapws IF97 checks of both 513-node pressure
+       profiles agree to roundoff; PSBT inlet/saturation/mixture reference
+       states are retained in module-local property tests.
+       Pressure/friction/power sensitivities do not uniquely explain the
+       mismatch; combined input/measurement uncertainty analysis remains open
    - add slip, drift-flux and other advanced closures afterward
  * thermal-hydraulics dump and restart
    - verify equivalence between uninterrupted and restarted transients

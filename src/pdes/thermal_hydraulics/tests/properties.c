@@ -81,6 +81,26 @@ static void reference_states(void) {
   }
 }
 
+static void psbt_reference_states(void) {
+  // Independently evaluated with Python iapws 1.5.4 (IAPWS97) at PSBT 1.2223 conditions.
+  const double p = 14.71978165e6;
+  th_state_t inlet = thermal_hydraulics_if97_state_pT(p, 592.75);
+  close_to("PSBT inlet enthalpy", inlet.h, 1451921.9274486953, 1e-10, 0);
+  close_to("PSBT inlet density", inlet.rho, 679.01074325453624, 1e-10, 0);
+  th_saturation_t saturation;
+  success(thermal_hydraulics_if97_saturation(p, &saturation));
+  close_to("PSBT saturation temperature", saturation.liquid.T, 613.80046720659163, 1e-10, 0);
+  close_to("PSBT saturated liquid enthalpy", saturation.liquid.h, 1599142.3384945092, 1e-10, 0);
+  close_to("PSBT saturated vapor enthalpy", saturation.vapor.h, 2618761.523468629, 1e-10, 0);
+  close_to("PSBT saturated liquid density", saturation.liquid.rho, 608.55073639769466, 1e-10, 0);
+  close_to("PSBT saturated vapor density", saturation.vapor.rho, 93.905177030159692, 1e-10, 0);
+  th_hem_state_t mixture;
+  success(thermal_hydraulics_if97_state_ph(p, 1645541.5880181505, &mixture));
+  close_to("PSBT equilibrium quality", mixture.quality, 0.045506450062352558, 1e-10, 0);
+  close_to("PSBT homogeneous density", mixture.state.rho, 487.07545883357324, 1e-10, 0);
+  close_to("PSBT homogeneous void", mixture.void_fraction, 0.23603677395644185, 1e-10, 0);
+}
+
 static void equilibrium_states(void) {
   const double pressures[] = {
     thermal_hydraulics_if97_psat(273.15),
@@ -207,6 +227,7 @@ static void invalid_states(void) {
 
 int main(void) {
   reference_states();
+  psbt_reference_states();
   equilibrium_states();
   low_quality_pressure_precision();
   invalid_states();

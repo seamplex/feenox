@@ -1,0 +1,40 @@
+# PSBT Phase I, Exercise 1, S1 run 1.2223.
+# NEA/NSC/DOC(2012)1: Tables 12/13 (pp. 29/30), Table 26 (p. 55).
+# NEA/NSC/R(2015)4: Table 3.2.1-1 (p. 43), Tables AI-1/AI-2 (pp. 76/77).
+DEFAULT_ARGUMENT_VALUE 1 thermal-hydraulics-hem-psbt.msh
+DEFAULT_ARGUMENT_VALUE 2 64
+DEFAULT_ARGUMENT_VALUE 3 1
+PROBLEM thermal_hydraulics TWO_PHASE_MODEL HEM MESH $1
+g_z = -9.81
+length = 1.555
+area = 107.098e-6
+wetted_perimeter = 54.645e-3
+heated_perimeter = 29.845e-3
+diameter = 4*area/wetted_perimeter
+pressure = 150.1*98066.5
+mass_flux = 10.91e6/3600
+flow = mass_flux*area
+power = 69.8e3
+inlet_temperature = 319.6+273.15
+cells = $2
+orientation = $3
+dx = length/cells
+measurement_z = 1.4
+# Explicit, uncalibrated Darcy factor. Volume II, Appendix AV.1.2 (p. 179)
+# identifies the tabulated pressure as measured at the inlet.
+darcy = 0.02
+MATERIAL pipe A=area D_h=diameter P_h=heated_perimeter f=darcy q=power/(area*length)
+BC inlet p=pressure T=inlet_temperature
+BC outlet mdot=(0-flow)
+SOLVE_PROBLEM
+
+# Recover the incoming stream enthalpy before the heated inlet half-cell.
+h_in = h(0,0,0)-power*dx/(2*length*flow)
+mass_error = sum(abs(mdot(0,0,dx*i)/(orientation*flow)-1),i,0,cells)
+energy_error = abs(flow*(h(0,0,length)-h_in)-power)/power
+mean_density(i) = (rho(0,0,dx*(i-1))+rho(0,0,dx*i))/2
+drop(i) = darcy*dx/diameter*flow^2/(2*mean_density(i)*area^2)+flow^2/area^2*(1/rho(0,0,dx*i)-1/rho(0,0,dx*(i-1)))+9.81*mean_density(i)*dx
+momentum_error = sum(abs(p(0,0,dx*(i-1))-p(0,0,dx*i)-drop(i))/1000,i,1,cells)
+bounds_error = sum(if(rho(0,0,dx*i)>0&quality(0,0,dx*i)>-1e-14&quality(0,0,dx*i)<1+1e-14&void_fraction(0,0,dx*i)>-1e-14&void_fraction(0,0,dx*i)<1+1e-14,0,1),i,0,cells)
+PRINT %.15g cells mass_error energy_error momentum_error bounds_error
+PRINT %.15g measurement_z p(0,0,0) p(0,0,length) h_in h(0,0,length) rho(0,0,measurement_z) quality(0,0,measurement_z) void_fraction(0,0,measurement_z)

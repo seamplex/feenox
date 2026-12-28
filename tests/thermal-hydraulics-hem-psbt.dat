@@ -1,0 +1,6 @@
+# PSBT Phase I, Exercise 1, S1 run 1.2223; dimensionless fractions.
+# NEA/NSC/R(2015)4, Table AI-1 (printed p. 76), Table AI-2 (printed p. 77).
+# Void columns are reported "measured" and density-recalculated references.
+# Equilibrium quality is not a directly measured vapor mass-flow fraction.
+# z [m]  measured_void  recalculated_void  reported_equilibrium_quality  recalculated_equilibrium_quality
+1.4 0.311 0.296 0.040 0.046

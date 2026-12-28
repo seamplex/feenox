@@ -270,6 +270,132 @@ This fixture tightens SNES absolute/relative tolerances to `1e-12`, as in
 the existing pressure-driven test, to resolve the small spatial errors;
 production solver defaults and physical acceptance limits are unchanged.
 
+[`thermal-hydraulics-hem-psbt.fee`](../tests/thermal-hydraulics-hem-psbt.fee)
+adds an experimental comparison for OECD/NRC PSBT Phase I, Exercise 1,
+Series 1 (typical central sub-channel S1), run **1.2223**. Sources are
+*NEA/NSC/DOC(2012)1, Volume I: Experimental Database and Final Problem
+Specifications*, Tables 12/13 (printed pp. 29/30) and Table 26 (p. 55),
+and *NEA/NSC/R(2015)4, Volume II: Benchmark Results of Phase I: Void
+Distribution*, Table 3.2.1-1 (p. 43) and Tables AI-1/AI-2 (pp. 76/77).
+The [reference table](../tests/thermal-hydraulics-hem-psbt.dat) retains
+the separately published measured and density-recalculated void values
+and reported/recalculated equilibrium qualities;
+it does not contain participant code predictions or digitized plot values.
+
+The heated length is 1.555 m, flow area 107.098 mm2, heated perimeter
+29.845 mm and wetted perimeter 54.645 mm; hydraulic diameter is
+`4*A/P_w`. The pressure is 150.1 kgf/cm2 absolute (14.71978165 MPa),
+mass flux `10.91e6` kg/(m2 h) (3030.555556 kg/(m2 s)), total heating
+power 69.8 kW and entering temperature 319.6 Celsius (592.75 K).
+Flow is upward with `g_z=-9.81` m/s2. Uniform volumetric heating deposits
+the full tabulated power into the fluid. The fixture uses an **assumed,
+uncalibrated** explicit Darcy factor `f=0.02`, as required by the current
+HEM closure. Volume II, Appendix AV.1.2 (printed p. 179), identifies the
+specified pressure as measured at the inlet and describes assigning it
+to the outlet as a participant's approximation. The fixture therefore
+prescribes pressure and incoming temperature at the inlet and outgoing
+mass flow at the outlet. The friction factor is a modelling assumption,
+not additional measured data. There are no fitted junction losses,
+slip, subcooled-boiling or wall-temperature closures.
+
+Generate a mesh and run the fixture from the repository root:
+
+```sh
+mesh=$(mktemp /tmp/feenox-psbt-XXXXXX.msh)
+gmsh -v 0 -1 -setnumber N 512 -setnumber PipeLength 1.555 \
+  -setnumber Vertical 1 tests/thermal-hydraulics-hem-heated.geo \
+  -o "$mesh"
+./src/feenox tests/thermal-hydraulics-hem-psbt.fee "$mesh" 512
+rm "$mesh"
+```
+
+The first output row contains `N`, normalized mass, full-power and summed
+absolute segment momentum errors, and a density/phase bounds error.
+The second contains measurement elevation, inlet/outlet pressure, incoming
+stream/outlet enthalpy, and density, quality and void fraction at the
+measurement elevation. The incoming stream enthalpy is reconstructed
+before the heated inlet half-cell, consistently with the existing energy
+verification. Off-grid measurement fields are interpolated at **1.4 m**,
+not taken from the nearest mesh node.
+
+Eight regression runs refine `N=64,128,256,512` in both element orientations
+while retaining the experimental upward flow direction. Physical mass,
+full-power and segment momentum checks retain `1e-7` limits. Successive
+void corrections must shrink with ratios in `[0.35,0.8]`, and the finest
+correction must be below **0.001 absolute void**. Both orientations must
+agree to `1e-10*(1+abs(reference))`. Finest void is **0.2438248024**,
+quality **0.04715183141**, and the finest void correction is
+**0.00084318366**. Every grid retains the `1e-7` mass, energy and
+normalized momentum limits and density/phase bounds.
+
+Table AI-1 reports void **0.311 measured** and **0.296 recalculated**;
+Table AI-2 reports equilibrium quality **0.040** and **0.046**, respectively.
+The runner prints signed HEM differences from all four references.
+The finest void differences are **-0.0671752** and **-0.0521752**:
+numerical refinement does not remove this discrepancy. Section 2.3.1 of
+Volume II explains that the reported measured voids were derived from
+density and were inconsistent with recalculation using saturation
+densities. Both columns are retained explicitly, without choosing the one
+that makes HEM look better. Experimental agreement is **not** used as a
+numerical pass criterion and is **not established** by this benchmark.
+This is a numerically verified experimental comparison, not proof that
+equilibrium/no-slip HEM reproduces PSBT.
+
+The PSBT input/property audit gives the following additional checks:
+
+- **Power:** Volume II, Section 2.3.2 (printed p. 34), explicitly gives
+  `h(z)=h_in+(z/L)*Q/(A*G)` for the uniform single sub-channel. Thus the
+  69.8 kW is the total channel power, without another quarter-rod factor.
+  At 1.4 m, deposited power is 62842.44373 W and mass flow is
+  0.3245664389 kg/s. Volume I, Section 3.4 (p. 51), says heat-loss data
+  are unavailable and suggests an adiabatic condition. With independent
+  IF97 inlet enthalpy 1451921.92745 J/kg, the continuum measurement
+  enthalpy is 1645541.58802 J/kg. The 512-cell solution gives
+  1645751.60376 J/kg, exactly the expected 210.015745 J/kg heated
+  inlet half-cell offset to within `1e-5` J/kg.
+- **Pressure:** Correcting the initial outlet-pressure approximation raises
+  the 512-cell void from 0.2354278863 to 0.2438248024; it does not close
+  the experimental gap. The corrected solution's measurement pressure
+  is 14.67913327 MPa and outlet pressure is 14.67275416 MPa, below the
+  14.71978165 MPa inlet pressure. No gauge-pressure offset is added:
+  Volume I Table 26 explicitly specifies absolute pressure.
+- **Measurements:** Void is derived from gamma-ray density measurements,
+  not directly measured vapor mass-flow quality. The published equilibrium
+  quality is not an independent measurement of the true vapor mass fraction
+  in a thermally non-equilibrium flow. Volume II Table 2.2.3-1 (p. 31)
+  lists process accuracies of 1% pressure, 1.5% flow, 1% power and
+  1 Celsius temperature, and an initial CT void accuracy of 3% void.
+  Section 2.3.3 (p. 38) discusses masking/registration effects and a
+  suggested total uncertainty of 6.2% void. That discussion is not a
+  case-specific confidence interval or a license to enlarge regression
+  tolerances. The two published void references remain distinct.
+- **IF97:** An independent local comparison using Python `iapws` 1.5.4
+  (`IAPWS97`) checks all 513 nodes of both pressure-placement solutions.
+  Maximum temperature difference is below `5e-12` K, relative density
+  difference below `3e-13`, quality difference below `6e-14` and void
+  difference below `3e-13`. At the off-grid measurement point, interpolating
+  the void rather than re-evaluating the EOS at interpolated pressure/
+  enthalpy changes void by only about `1.1e-7`.
+  Independent inlet, saturation and mixture reference values at PSBT
+  pressure are retained in the module-local
+  [property tests](../src/pdes/thermal_hydraulics/tests/properties.c),
+  run with `make -C src check-thermal-hydraulics-properties`; Python is
+  not a test/build dependency. The independent isobaric energy reference
+  gives quality 0.04550645006 and homogeneous void 0.23603677396.
+  These are specific independent numerical property checks, not a claim
+  of general experimental EOS validation.
+
+One-at-a-time 512-cell sensitivity probes retain inlet pressure placement:
+`f=0.01/0.04` gives void `0.241550/0.248359`, power `-1%/+1%` gives
+`0.235943/0.251577`, and inlet pressure `-1%/+1%` gives
+`0.269573/0.217062`. No parameters are fitted or experimental references
+changed. These probes are not a combined uncertainty analysis: such an
+analysis would also need inlet-temperature and flow uncertainties.
+There is no evidence here of a power-unit or IF97 implementation error.
+The remaining void mismatch warrants investigation of measurement
+uncertainty and non-equilibrium/slip assumptions; it cannot yet be
+uniquely attributed to one closure.
+
 [`thermal-hydraulics-hem-saturation.fee`](../tests/thermal-hydraulics-hem-saturation.fee)
 verifies solver-level saturated-liquid/vapor and near-endpoint entering states,
 with qualities `0`, `1e-8`, `1-1e-8` and `1`, in both flow directions.
