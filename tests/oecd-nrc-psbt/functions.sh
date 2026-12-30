@@ -16,7 +16,7 @@ if ! command -v gmsh >/dev/null 2>&1; then
 fi
 
 psbt_validate() {
-  awk -v n="$1" -v pressure_scale="$2" -v pressure_column="${3:-2}" '
+  awk -v n="$1" -v pressure="$2" -v pressure_column="${3:-2}" '
     function abs(x) {return x<0 ? -x : x}
     function numeric(x) {return x ~ /^[+-]?([0-9]+[.]?[0-9]*|[.][0-9]+)([eE][+-]?[0-9]+)?$/}
     {
@@ -28,9 +28,9 @@ psbt_validate() {
     }
     NR==2 {
       if(NF!=8 || abs($1-1.4)>1e-12 ||
-         abs($pressure_column-150.1*98066.5*pressure_scale)>1e-6 ||
+         abs($pressure_column-98066.5*pressure)>1e-6 ||
          $2<=$3 || $4>=$5 || $6<=0 ||
-         !($7>0 && $7<1 && $8>0 && $8<1)) bad=1
+         !($7>=0 && $7<=1 && $8>=0 && $8<=1)) bad=1
     }
     END {
       if(bad || NR!=2) {

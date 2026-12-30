@@ -24,9 +24,10 @@ for scenario in outlet-pressure inlet-pressure low-friction high-friction low-po
     high-pressure) pressure_scale=1.01;;
   esac
   profile="${output_dir}/${scenario}.dat"
-  "${feenox}" "${benchmark_dir}/audit.fee" "${mesh}" 512 1 "${pressure_scale}" \
-    1 "${power_scale}" 0 "${darcy}" "${inlet}" "${outlet}" > "${profile}"
-  sed -n '1,2p' "${profile}" | psbt_validate 512 "${pressure_scale}" "${pressure_column}"
+  "${feenox}" "${benchmark_dir}/audit.fee" "${mesh}" 512 1 "150.1*${pressure_scale}" \
+    10.91 "69.8*${power_scale}" 319.6 "${darcy}" "${inlet}" "${outlet}" > "${profile}"
+  pressure=$(awk -v s="${pressure_scale}" 'BEGIN {printf "%.15g",150.1*s}')
+  sed -n '1,2p' "${profile}" | psbt_validate 512 "${pressure}" "${pressure_column}"
   awk -v scenario="${scenario}" '
     NR==2 {pin=$2; pout=$3; hin=$4; rho=$6; quality=$7; void=$8}
     NR==3 {print scenario,pin,pout,hin,$1,$2,rho,quality,void}

@@ -9,14 +9,15 @@ printf '# N p_scale G_scale Q_scale T_shift_K p_in_Pa p_out_Pa h_in_J_kg h_out_J
 for cells in 512 1024; do
   gmsh -v 0 -1 -setnumber N "${cells}" "${benchmark_dir}/channel.geo" -o "${mesh}"
   for p_scale in 0.99 1 1.01; do
+    pressure=$(awk -v s="${p_scale}" 'BEGIN {printf "%.15g",150.1*s}')
     for g_scale in 0.985 1 1.015; do
       for q_scale in 0.99 1 1.01; do
         for t_shift in '(0-1)' 0 1; do
           t_numeric=${t_shift}
           if [ "${t_shift}" = '(0-1)' ]; then t_numeric=-1; fi
           fields=$("${feenox}" "${benchmark_dir}/psbt.fee" "${mesh}" "${cells}" 1 \
-            "${p_scale}" "${g_scale}" "${q_scale}" "${t_shift}")
-          printf '%s\n' "${fields}" | psbt_validate "${cells}" "${p_scale}"
+            "150.1*${p_scale}" "10.91*${g_scale}" "69.8*${q_scale}" "319.6+${t_shift}")
+          printf '%s\n' "${fields}" | psbt_validate "${cells}" "${pressure}"
           printf '%s\n' "${fields}" | awk -v n="${cells}" -v p="${p_scale}" \
             -v g="${g_scale}" -v q="${q_scale}" -v t="${t_numeric}" '
             NR==1 {mass=$2; energy=$3; momentum=$4}

@@ -11,9 +11,12 @@ June 2012
 
 | File | Purpose |
 |---|---|
-| [psbt.fee](psbt.fee) | Full parameterized case 1.2223 input and physical balance diagnostics |
+| [psbt.fee](psbt.fee) | S1--S4 input with physical balance diagnostics; defaults to case 1.2223 |
 | [channel.geo](channel.geo) | Standalone vertical heated-channel mesh, with cell-count/orientation controls |
 | [measured.dat](measured.dat) | Published void/quality references with exact source-table citations |
+| [cases.dat](cases.dat), [geometry.dat](geometry.dat) | All 126 S1--S4 operating conditions and their four geometries |
+| [void-reference.dat](void-reference.dat) | All 43 published measured/recalculated void pairs from Volume II Table AI-1 |
+| [sweep.sh](sweep.sh), [sweep-summary.awk](sweep-summary.awk) | S1--S4 sweep with targeted mesh refinement, explicit failure reporting and experimental comparisons |
 | [check.sh](check.sh) | Nominal mesh/orientation and combined-input endpoint regressions |
 | [uncertainty.sh](uncertainty.sh) | All 81 input combinations on both meshes |
 | [summarize.awk](summarize.awk) | Ensemble shape, balance, monotonicity and mesh-correction checks; comparison ranges |
@@ -52,7 +55,10 @@ uncertainty scripts default to the repository's `src/feenox`; an explicit
 executable argument or `FEENOX` environment variable overrides it.
 The profile audit requires explicit executable and output-directory arguments.
 They generate uniquely named temporary meshes and remove them on exit.
-They do not overwrite the checked-in results.
+Generated `results/` are ignored by Git and must be reproduced in a clean
+checkout. The regression and uncertainty scripts write to standard output;
+the audit and sweep scripts replace their generated files in the chosen
+output directory.
 
 To reproduce the full numerical study into a **new output directory**:
 
@@ -93,6 +99,176 @@ thresholds**. Definitions, assumptions and interpretations follow below.
 The simplified [example input](../../examples/psbt-channel.fee) and its
 [example documentation](../../examples/psbt-channel.yaml) introduce the
 same nominal model without the regression/uncertainty machinery.
+
+## Sweeping the S1--S4 steady-state single-subchannel tests
+
+Volume I Tables 26--29 (printed pp. 55--58) list **126 runs**:
+43 S1, 43 S2, 20 S3 and 20 S4. All are retained in `cases.dat`,
+including unhighlighted cases without a published void reference.
+`geometry.dat` transcribes Table 13 (p. 30):
+
+| Assembly | Area [mm2] | Wetted perimeter [mm] | Heated perimeter [mm] |
+|---|---:|---:|---:|
+| S1 | 107.098 | 54.645 | 29.845 |
+| S2 | 107.098 | 54.645 | 22.384 |
+| S3 | 68.464 | 44.923 | 14.923 |
+| S4 | 42.592 | 33.161 | 7.461 |
+
+All four use the same 1.555 m vertical heated length and uniform power,
+with void evaluated at 1.4 m. Area sets `mdot=G*A` and `q=Q/(A*L)`;
+the wetted perimeter sets `D_h=4*A/P_w`. The heated perimeter records the
+experimental geometry but is not used by the prescribed-total-power source.
+In particular, S1 and S2 share area and wetted perimeter, not heating
+conditions. No extra heater-count or quarter-rod multiplier is applied.
+The same assumed, uncalibrated Darcy factor 0.02 is used for every run.
+This is not a rod-bundle sweep: Table 25's series 5--8 and 5T--7T are
+outside this single-channel study.
+
+### Input interface
+
+`psbt.fee` accepts the following positional arguments, using the units
+of the published tables. **Arguments 4--7 now specify absolute operating
+conditions, not the former multipliers/temperature shift.** The regression,
+audit and uncertainty scripts translate their perturbations accordingly.
+
+| Argument | Meaning | Default |
+|---|---|---|
+| 1 | Gmsh mesh | `channel.msh` |
+| 2 | Number of cells | `64` |
+| 3 | Element orientation sign | `1` |
+| 4 | Inlet pressure [kgf/cm2 absolute] | `150.1` |
+| 5 | Mass flux [1e6 kg/(m2 h)] | `10.91` |
+| 6 | Total channel power [kW] | `69.8` |
+| 7 | Inlet temperature [Celsius] | `319.6` |
+| 8 | Explicit Darcy friction factor | `0.02` |
+| 9 | Inlet hydraulic boundary condition | `"p=pressure"` |
+| 10 | Outlet hydraulic boundary condition | `"mdot=(0-flow)"` |
+| 11 | Flow area [mm2] | `107.098` |
+| 12 | Wetted perimeter [mm] | `54.645` |
+| 13 | Heated perimeter [mm] | `29.845` |
+
+For example, after generating a 512-cell mesh, run S4 case 4.4456:
+
+```sh
+./src/feenox tests/oecd-nrc-psbt/psbt.fee "$mesh" 512 1 \
+  100.5 5.02 15.2 289.0 0.02 'p=pressure' 'mdot=(0-flow)' \
+  42.592 33.161 7.461 --snes_rtol=1e-11 --snes_atol=1e-11
+```
+
+### Reproduction and output
+
+From the repository root:
+
+```sh
+mkdir -p tests/oecd-nrc-psbt/results/s1-s4
+sh tests/oecd-nrc-psbt/sweep.sh ./src/feenox tests/oecd-nrc-psbt/results/s1-s4
+# Inspect these even when sweep.sh returns nonzero:
+cat tests/oecd-nrc-psbt/results/s1-s4/summary.dat
+cat tests/oecd-nrc-psbt/results/s1-s4/comparison.dat
+```
+
+The default attempts all 126 runs at 512 and 1024 cells (252 initial
+solves). Cases whose void correction exceeds 0.001 are refined individually
+at 2048 and, if necessary, 4096 cells. An optional third argument selects
+the initial coarse cell count; subsequent meshes double it, up to eight
+times that count. Only the mesh changes: there is no automatic physical
+parameter tuning, clipping of references or substitution of failed solutions.
+Nonlinear relative/absolute tolerances are explicitly tightened to `1e-11`
+to retain the original `1e-7` mass, full-power and normalized momentum
+acceptance limits across the wider operating range. The Newton iteration
+budget is 100; in the recorded sweep, run 1.6211 used 57 iterations on
+the 4096-cell mesh, exceeding the default 50-iteration budget.
+
+The output directory contains:
+
+- `inputs.dat`: the joined conditions, geometry and available references;
+- `<run>-<N>.out` and `.err`: unmodified solver output and error/validation logs;
+- `runs.dat`: one status and diagnostic row for every attempted solve;
+- `comparison.dat`: one row per case, the two latest cell counts and voids,
+  their absolute difference, available measured/recalculated references
+  and signed finest-grid residuals (`HEM-reference`). Final grid sizes can
+  differ between cases and are recorded explicitly;
+- `summary.dat`: per-series counts and bias, MAE, RMSE and maximum absolute
+  residual, calculated only over successfully solved cases with references.
+  Mesh warnings are still included in the comparison statistics and counted
+  separately; these are not claimed to be mesh-independent predictions.
+
+The summarizer independently checks the published-input energy increment
+`mdot*(h_out-h_in)=Q` as well as output shape, bounds, pressure, balances,
+duplicates and complete initial two-grid coverage. Zero quality/void is valid
+for an equilibrium subcooled state, not a failed solve.
+A final mesh correction above 0.001 absolute void is reported as
+`mesh_warning`; a small correction alone does not establish convergence
+order or bound the remaining discretization error. Any unsupported case,
+numerical failure or mesh warning gives the script a nonzero exit status
+**after** writing the complete comparison and summary. Missing references
+and failed results are `NA`, never synthetic measurements or zero residuals.
+
+Volume II Table AI-1 (printed p. 76) supplies void references for only
+**43 cases**: 16 S1, 12 S2, 8 S3 and 7 S4. Five of those cases are among
+the unsupported high-pressure runs discussed below. Published negative
+recalculated voids are retained verbatim: they are results of the density
+reduction, not physical negative HEM voids. The measured and recalculated
+columns share experimental data and must not be treated as independent
+measurements. The summary describes nominal discrepancies, not uncertainty
+coverage or an experimental validation pass.
+
+### Current property-domain limitation
+
+Cases **1.1221--1.1223 and 2.1231--2.1233** have pressures above the current
+HEM saturation ceiling, approximately 16.5292 MPa (the saturation pressure
+at 623.15 K). Saturation above that temperature requires IF97 region 3,
+which is not implemented. Both mesh attempts are retained as
+`unsupported_properties` with the original error logs; they are not
+silently omitted or approximated using lower-pressure properties.
+
+### Recorded S1--S4 results (2026-12-30)
+
+The study made **266 mesh/case attempts**: 252 initial attempts, 12
+additional 2048-cell solves and two 4096-cell solves. There are 254
+successful solves covering **120 distinct cases**; the remaining six
+cases are the unsupported-pressure cases above, each attempted on both
+initial meshes. There are no remaining numerical failures or mesh warnings.
+The script nevertheless returns nonzero because those six cases are
+unsupported; it does not claim that all 126 cases were solved.
+
+Of the 120 supported cases, 108 finish at 1024 cells, ten at 2048 and two
+at 4096. The largest final consecutive-grid void correction is
+**0.0009659785**, for case 2.4444. Maximum normalized mass, full-power and
+summed segment momentum errors over all successful solves are respectively
+**0**, **3.69e-12** and **4.98e-9**. Independent IAPWS97 calculations
+(`iapws` 1.5.4) check every successful run's entering enthalpy against the
+published inlet pressure/temperature and its outlet enthalpy against
+`h_in+Q/(G*A)`: maximum absolute discrepancies are **1.17e-6 J/kg** and
+**5.36e-9 J/kg**, respectively.
+
+There are **38 available experimental comparisons** within the supported
+domain. Errors below use each case's finest calculated void; all entries
+are absolute void fractions, not percentages:
+
+| Assembly | Solved/listed | Compared | MAE measured | RMSE measured | MAE recalculated |
+|---|---:|---:|---:|---:|---:|
+| S1 | 40/43 | 14 | 0.0738843 | 0.0829948 | 0.0608843 |
+| S2 | 40/43 | 9 | 0.0927217 | 0.1084109 | 0.0887217 |
+| S3 | 20/20 | 8 | 0.0352927 | 0.0511123 | 0.0296677 |
+| S4 | 20/20 | 7 | 0.0251106 | 0.0312077 | 0.0582352 |
+
+These are not uniformly good experimental predictions despite satisfactory
+numerical balances and small mesh corrections. The largest measured-void
+discrepancy is case **1.4311**: HEM predicts **0.0162626** against measured
+**0.215** and recalculated **0.201**. Across the complete supported sweep,
+46 cases give zero equilibrium quality/void at the measurement plane.
+The current model cannot represent subcooled boiling, slip or
+cross-sectional thermal non-equilibrium, and its friction factor remains
+an assumption. These limitations warrant investigation, but the
+discrepancies do not uniquely identify any one missing closure.
+
+Do not rank subchannel geometries from these aggregate errors: their
+operating conditions and available-reference subsets differ. In particular,
+using the density-recalculated reference does not always improve apparent
+agreement (see S4). No combined input/measurement uncertainty analysis has
+been performed for all 38 comparisons; the detailed sensitivity study below
+still applies only to nominal case 1.2223.
 
 ## Specification and nominal numerical checks
 
@@ -224,11 +400,10 @@ uniquely attributed to one closure.
 
 ## Combined input and measurement uncertainty
 
-The fixture's optional arguments after mesh, cell count and orientation
-are **pressure multiplier, mass-flux multiplier, power multiplier and
-inlet-temperature offset in K**, defaulting to `1 1 1 0`.
-They perturb the physical boundary/source values, not the experimental
-references or solver tolerances.
+The uncertainty runner converts its pressure, mass-flux and power
+multipliers and inlet-temperature offsets into the absolute conditions
+accepted by `psbt.fee`. It perturbs physical boundary/source values, not
+the experimental references or solver tolerances.
 
 The combined input study uses Volume II Table 2.2.3-1's process accuracies
 as exploratory plus/minus ranges:
@@ -270,8 +445,10 @@ For example, after generating the vertical 1.555 m mesh as above with
 `N=1024`, reproduce these endpoints with:
 
 ```sh
-./src/feenox tests/oecd-nrc-psbt/psbt.fee "$mesh" 1024 1 1.01 1.015 0.99 '(0-1)'
-./src/feenox tests/oecd-nrc-psbt/psbt.fee "$mesh" 1024 1 0.99 0.985 1.01 1
+./src/feenox tests/oecd-nrc-psbt/psbt.fee "$mesh" 1024 1 \
+  '150.1*1.01' '10.91*1.015' '69.8*0.99' '319.6-1'
+./src/feenox tests/oecd-nrc-psbt/psbt.fee "$mesh" 1024 1 \
+  '150.1*0.99' '10.91*0.985' '69.8*1.01' '319.6+1'
 ```
 
 Changing one input at a time at 1024 cells gives:

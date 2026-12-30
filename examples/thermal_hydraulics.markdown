@@ -1640,7 +1640,8 @@ mass_flux = 10.91e6/3600
 power = 69.8e3
 
 # Explicit Darcy factor is assumed, not fitted to the measured void.
-MATERIAL pipe A=area D_h=4*area/wetted_perimeter f=0.02 q=power/(area*length)
+# P_h is not needed for prescribed power through q, but records the heated geometry.
+MATERIAL pipe A=area D_h=4*area/wetted_perimeter P_h=29.845e-3 f=0.02 q=power/(area*length)
 BC inlet p=150.1*98066.5 T=319.6+273.15
 BC outlet mdot=(0-mass_flux*area)
 

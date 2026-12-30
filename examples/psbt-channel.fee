@@ -12,7 +12,8 @@ pressure = 150.1               # kg / (cm^2 a) (later to Pa)
 temperature = 319.6            # C (later to K)
 
 # Explicit Darcy factor is assumed, not fitted to the measured void.
-MATERIAL pipe A=area D_h=4*area/wetted_perimeter f=0.02 q=power/(area*length)
+# P_h is not needed for prescribed power through q, but records the heated geometry.
+MATERIAL pipe A=area D_h=4*area/wetted_perimeter P_h=29.845e-3 f=0.02 q=power/(area*length)
 BC inlet p=pressure*98066.5 T=temperature+273.15
 BC outlet mdot=-mass_flux*area
 

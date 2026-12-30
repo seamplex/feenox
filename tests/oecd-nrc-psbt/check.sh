@@ -16,9 +16,10 @@ checkhempsbt() {
     for cells in ${psbt_cells}; do
       gmsh -v 0 -1 -setnumber N "${cells}" -setnumber Orientation "${orientation}" \
         "${dir}/channel.geo" -o "${psbt_mesh}" || exit $?
-      fields=$(${feenox} "${dir}/psbt.fee" \
-        "${psbt_mesh}" "${cells}" "${sign}" "${psbt_p_scale}" \
-        "${psbt_flow_scale}" "${psbt_power_scale}" "${psbt_temperature_shift}") || exit $?
+      fields=$("${feenox}" "${dir}/psbt.fee" \
+        "${psbt_mesh}" "${cells}" "${sign}" "150.1*${psbt_p_scale}" \
+        "10.91*${psbt_flow_scale}" "69.8*${psbt_power_scale}" \
+        "319.6+${psbt_temperature_shift}") || exit $?
       printf '%s\n' "${fields}" | awk -v n="${cells}" -v pressure_scale="${psbt_p_scale}" '
         function abs(x) {return x<0 ? -x : x}
         function numeric(x) {return x ~ /^[+-]?([0-9]+[.]?[0-9]*|[.][0-9]+)([eE][+-]?[0-9]+)?$/}
@@ -103,6 +104,50 @@ psbt_first_cells=128
 for perturbations in "1.01 1.015 0.99 (0-1)" "0.99 0.985 1.01 1"; do
   set -- ${perturbations}
   checkhempsbt 0 "$@"
+done
+echo "Checking absolute PSBT inputs and S2--S4 geometries, including a subcooled case"
+gmsh -v 0 -1 -setnumber N 64 "${dir}/channel.geo" -o "${psbt_mesh}"
+psbt_geometry_cases=$(awk '
+  FNR==NR {
+    if($1 !~ /^#/ && NF) geometry[$1]=$2 " " $3 " " $4
+    next
+  }
+  $1=="2.2241" || $1=="3.6432" || $1=="4.4456" {
+    checks++
+    print $0,geometry[substr($1,1,1)]
+  }
+  END {
+    if(checks!=3) {
+      print "missing PSBT geometry regression cases" > "/dev/stderr"; exit 1
+    }
+  }
+' "${dir}/geometry.dat" "${dir}/cases.dat")
+printf '%s\n' "${psbt_geometry_cases}" |
+while read -r run pressure flux power temperature area wetted heated; do
+  fields=$("${feenox}" "${dir}/psbt.fee" "${psbt_mesh}" 64 1 \
+    "${pressure}+0" "${flux}+0" "${power}+0" "${temperature}+0" \
+    0.02 'p=pressure' 'mdot=(0-flow)' "${area}+0" "${wetted}+0" "${heated}+0" \
+    --snes_rtol=1e-11 --snes_atol=1e-11)
+  printf '%s\n' "${fields}" | psbt_validate 64 "${pressure}"
+  printf '%s\n' "${fields}" | awk -v run="${run}" -v g="${flux}" -v a="${area}" -v q="${power}" '
+    function abs(x) {return x<0 ? -x : x}
+    BEGIN {
+      # Independent IAPWS97 inlet enthalpies from iapws 1.5.4, in J/kg.
+      inlet_h["2.2241"]=1362159.2267695
+      inlet_h["3.6432"]=962321.546607067
+      inlet_h["4.4456"]=1282463.03550954
+    }
+    NR==2 {
+      if(abs($4-inlet_h[run])>1e-5) {
+        print "independent inlet enthalpy mismatch: " run > "/dev/stderr"; exit 1
+      }
+      if(abs(g*1e6/3600*a*1e-6*($5-$4)/(q*1000)-1)>1e-7) {
+        print "published-input energy balance failure: " run > "/dev/stderr"; exit 1
+      }
+      if(run=="2.2241" && ($7!=0 || $8!=0)) {
+        print "expected a subcooled S2 state" > "/dev/stderr"; exit 1
+      }
+    }'
 done
 rm -f "${psbt_mesh}"
 trap - EXIT HUP INT TERM
