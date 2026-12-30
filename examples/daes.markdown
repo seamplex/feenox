@@ -590,7 +590,7 @@ green shows a limit cycle.</figcaption>
 
   [The Moving Boiling-Boundary Model Of A Vertical Two-Phase Flow Channel Revisited]:
     http://www.cimec.org.ar/ojs/index.php/mc/article/view/3277/3200
-  [third system effect]: .doc/sds.markdown#sec:architecture
+  [third system effect]: ../doc/sds.md#sec:architecture
   [`boiling-2010.fee`]: boiling-2010.fee
 
 ## Arbitrary power distribution
@@ -890,7 +890,7 @@ class="math inline">Eu = 9.725</span>.</figcaption>
 
   [A Moving Boiling-Boundary Model Of An Arbitraryly-Powered Two-Phase Flow Loop]:
     https://cimec.org.ar/ojs/index.php/mc/article/view/4091/4017
-  [third system effect]: .doc/sds.markdown#sec:architecture
+  [third system effect]: ../doc/sds.md#sec:architecture
 
 # Reactor point kinetics
 

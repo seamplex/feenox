@@ -105,7 +105,7 @@ The second example from the RELAP7 manual uses the same pipe as [example
 1](#relap7-example-1-a-simple-pipe-flow-problem), but now
 
 1.  the problem is a transient from $t=0$ to $t=10~\text{s}$, with a
-    varaible time-stepping scheme starting from
+    variable time-stepping scheme starting from
     $\Delta t_0 = 1~\text{ms}$ using a second-order BDF method (the
     original RELAP example uses fixed $\Delta t$),
 2.  the water starts at rest with $p=15.51~\text{MPa}$ and
@@ -230,10 +230,10 @@ $h_\text{wall} P_h (T_\text{wall}-T)$ per unit length to the energy
 equation, where
 
 - $P_h$ is the heated perimeter, and
-- the heat transfer coefficient $h_\text{wall}$ follows the TRACE
-  single-phase tube model, namely the maximum of laminar
-  ($\text{Nu}=4.36$), corrected Gnielinski and natural convection, with
-  the water conductivity from IAPWS-2011.
+- the heat transfer coefficient $h_\text{wall}$ follows the
+  RELAP-7/TRACE single-phase tube correlation, namely the maximum of
+  laminar ($\text{Nu}=4.36$), corrected Gnielinski and natural
+  convection, with the water conductivity from IAPWS-2011.
 
 Both can be given with the `P_h` and `h_wall` material properties.
 FeenoX's default heated perimeter is $4A/D_h$, but RELAP-7 assumes the
@@ -401,8 +401,8 @@ RELAP7's `CoreChannel` component is:
 - `dim_hs = 2` is FeenoX's default `AXIAL_CONDUCTION` (i.e. radial and
   axial conduction in the rod),
 - `power_fraction = '1.0 0.0 0.0'` is FeenoX's only option: the power is
-  uniformly generated in the fuel (because the expression is a constant,
-  we can have expressions of $x$, $y$, $z$ and/or $t$),
+  uniformly generated in the fuel and along the channel (`hs_power` may
+  depend on time $t$ but not on space),
 - `Hw = 5.33e4` is the heat transfer coefficient `h_wall` between the
   clad and the coolant,
 - `initial_Ts = 559.15` is the initial solid temperature
@@ -811,7 +811,7 @@ JUNCTION POINT junction MERGE K_pipe1=5 K_pipe2=7 K_pipe3=11 K_pipe4=13 K_pipe5=
 ![The geometry of the problem converted to a topology in Gmsh. The pipes
 are not touching (like they did in the previous example) in the topology
 but they are `MERGE`d in the FeenoX input file because we want to keep
-them horizonta.](relap-example7-geo.svg)
+them horizontal.](relap-example7-geo.svg)
 
 RELAP7's `K = '5 7 11 13 17'` gives the local loss coefficients of each
 port, first the inputs and then the outputs. In FeenoX, each coefficient
@@ -1544,6 +1544,7 @@ $
 
 ![Temperature distribution at the final time as viewed in Paraview. The color scale is chosen to make the lines look nicer, not because of correctness.](relap-example10-temp.png)
 
+
 # OECD/NRC PSBT: A boiling subchannel with HEM
 
 This example models run **1.2223** of the OECD/NRC PWR Subchannel and
@@ -1594,19 +1595,22 @@ NEA/NSC/R(2015)4, Tables 3.2.1-1 and AI-1/AI-2.
 ```feenox
 # OECD/NRC PSBT Phase I, Exercise 1, S1 run 1.2223.
 PROBLEM thermal_hydraulics TWO_PHASE_MODEL HEM MESH psbt-channel.msh
-g_z = -9.81
 
-length = 1.555
-area = 107.098e-6
-wetted_perimeter = 54.645e-3
-mass_flux = 10.91e6/3600
-power = 69.8e3
+# g_z = -9.81  # not needed, it is already the default
+
+length = 1.555                 # m
+area = 107.098e-6              # m^2
+wetted_perimeter = 54.645e-3   # m
+mass_flux = 10.91e6/3600       # kg / (m^2 h) -> kg / (m^2 s)
+power = 69.8e3                 # W
+pressure = 150.1               # kg / (cm^2 a) (later to Pa)
+temperature = 319.6            # C (later to K)
 
 # Explicit Darcy factor is assumed, not fitted to the measured void.
 # P_h is not needed for prescribed power through q, but records the heated geometry.
 MATERIAL pipe A=area D_h=4*area/wetted_perimeter P_h=29.845e-3 f=0.02 q=power/(area*length)
-BC inlet p=150.1*98066.5 T=319.6+273.15
-BC outlet mdot=(0-mass_flux*area)
+BC inlet p=pressure*98066.5 T=temperature+273.15
+BC outlet mdot=-mass_flux*area
 
 SOLVE_PROBLEM
 
@@ -1626,3 +1630,6 @@ $ feenox psbt-channel.fee
 $
 
 ```
+
+
+

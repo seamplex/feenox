@@ -49,7 +49,7 @@ Presentation” (August 2021).
 - [Markdown examples sources]
 
   [Basic mathematics]: basic.md
-  [Systems of ODEDAEs]: daes.markdown
+  [Systems of ODEs/DAEs]: daes.md
   [Laplace’s equation]: laplace.md
   [Heat conduction]: thermal.md
   [Elasticity (small and large def.)]: mechanical.md
@@ -80,7 +80,7 @@ zero) comparing the numerical result with the expected one. Feel free to
 propose benchmark problems to add to the suite.
 
   [directory in the Github repository]: https://github.com/seamplex/feenox/tree/main/tests
-  [compiling the source code]: .doc/compile.markdown
+  [compiling the source code]: ../doc/compile.md
 
 # Detailed list of examples
 
@@ -173,6 +173,7 @@ propose benchmark problems to add to the suite.
   - [RELAP7 Example 8: A simple pipe loop with a pump]
   - [RELAP7 Example 9: A heat exchanger]
   - [RELAP7 Example 10: A loop with a core channel and a heat exchanger]
+  - [OECD/NRC PSBT: A boiling subchannel with HEM]
 
   [Hello World (and Universe)!]: https://seamplex.com/feenox/examples/basic.html#hello-world-and-universe
   [Ten ways of computing *π*]: https://seamplex.com/feenox/examples/basic.html#ten-ways-of-computing-pi
@@ -253,3 +254,4 @@ propose benchmark problems to add to the suite.
   [RELAP7 Example 8: A simple pipe loop with a pump]: https://seamplex.com/feenox/examples/thermal_hydraulics.html#relap7-example-8-a-simple-pipe-loop-with-a-pump
   [RELAP7 Example 9: A heat exchanger]: https://seamplex.com/feenox/examples/thermal_hydraulics.html#relap7-example-9-a-heat-exchanger
   [RELAP7 Example 10: A loop with a core channel and a heat exchanger]: https://seamplex.com/feenox/examples/thermal_hydraulics.html#relap7-example-10-a-loop-with-a-core-channel-and-a-heat-exchanger
+  [OECD/NRC PSBT: A boiling subchannel with HEM]: https://seamplex.com/feenox/examples/thermal_hydraulics.html#oecdnrc-psbt-a-boiling-subchannel-with-hem
