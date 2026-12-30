@@ -20,7 +20,8 @@ esac
 # PETSc renamed -ts_max_reject in version 3.25.
 ts_reject_option=$("${feenox}" --versions | awk '
   /^PETSc version/ {
-    for (i=1; i<=NF; i++) if ($i ~ /^[0-9]+\.[0-9]+\.[0-9]+/) {
+    for (i=1; i<=NF; i++) if ($i ~ /^v?[0-9]+\.[0-9]+\.[0-9]+/) {
+      sub(/^v/, "", $i)
       split($i, v, ".")
       print (v[1]>3 || (v[1]==3 && v[2]>=25)) \
         ? "--ts_max_step_rejections=0" : "--ts_max_reject=0"
