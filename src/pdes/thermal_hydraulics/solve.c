@@ -346,20 +346,30 @@ static PetscErrorCode thermal_hydraulics_cold_inflow_precheck(SNES snes, Vec X, 
   petsc_call(VecRestoreArrayRead(Y, &y));
   petsc_call(VecRestoreArrayRead(X, &x));
   feenox_call(error);
-  if (proposed) {
+if (proposed) {
     PetscReal norm, trial_norm = PETSC_INFINITY;
-    PetscBool domain_error;
+    PetscBool domain_error = PETSC_FALSE;
     petsc_call(SNESGetFunctionNorm(snes, &norm));
     petsc_call(SNESComputeFunction(snes, trial, residual));
+#if PETSC_VERSION_GE(3,25,0)
+    petsc_call(VecNorm(residual, NORM_2, &trial_norm));
+    domain_error = PetscIsInfOrNanReal(trial_norm);
+#else
     petsc_call(SNESGetFunctionDomainError(snes, &domain_error));
+#endif
     if (!domain_error) {
       petsc_call(VecGetArray(trial, &candidate));
       error = thermal_hydraulics_conserved_from_state(candidate);
       petsc_call(VecRestoreArray(trial, &candidate));
       feenox_call(error);
       petsc_call(SNESComputeFunction(snes, trial, residual));
+#if PETSC_VERSION_GE(3,25,0)
+      petsc_call(VecNorm(residual, NORM_2, &trial_norm));
+      domain_error = PetscIsInfOrNanReal(trial_norm);
+#else
       petsc_call(SNESGetFunctionDomainError(snes, &domain_error));
       if (!domain_error) petsc_call(VecNorm(residual, NORM_2, &trial_norm));
+#endif
     }
     if (!domain_error && isfinite(trial_norm) && trial_norm < norm) {
       petsc_call(VecWAXPY(Y, -1, trial, X));
@@ -453,12 +463,17 @@ static PetscErrorCode thermal_hydraulics_newton_precheck(SNESLineSearch ls, Vec 
   if (limit < 1) {
     Vec trial, residual;
     PetscReal norm, trial_norm = PETSC_INFINITY;
-    PetscBool domain_error;
+    PetscBool domain_error = PETSC_FALSE;
     petsc_call(SNESLineSearchGetVecs(ls, NULL, NULL, NULL, &trial, &residual));
     petsc_call(SNESGetFunctionNorm(snes, &norm));
     petsc_call(VecWAXPY(trial, -1, Y, X));
     petsc_call(SNESComputeFunction(snes, trial, residual));
+#if PETSC_VERSION_GE(3,25,0)
+    petsc_call(VecNorm(residual, NORM_2, &trial_norm));
+    domain_error = PetscIsInfOrNanReal(trial_norm);
+#else
     petsc_call(SNESGetFunctionDomainError(snes, &domain_error));
+#endif
     if (!domain_error) petsc_call(VecNorm(residual, NORM_2, &trial_norm));
     // Keep a descending full Newton step, even when it crosses saturation.
     if (domain_error || !isfinite(trial_norm) || trial_norm >= norm) {
