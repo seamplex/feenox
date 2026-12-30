@@ -1174,7 +1174,7 @@ independent benchmark validation remain open.
 
 #### Low-quality flow-history checks
 
-The default [thermal-hydraulics runner](../../tests/thermal_hydraulics.sh)
+The extended [thermal-hydraulics runner](../../tests/thermal_hydraulics.sh)
 also checks total entering pipe flow, the two fixed branch-midpoint flow
 means, and their fraction `upper/(upper+lower)`. The fraction is a midpoint
 observable, not an instantaneous zero-storage junction partition.
@@ -1356,9 +1356,20 @@ targets as well; the shared build template contains no module-specific tests.
 
 Run `make check-th` with a PETSc-enabled build and Gmsh available. Both
 [`thermal_hydraulics.sh`](../../tests/thermal_hydraulics.sh) and
-[`relap7.sh`](../../tests/relap7.sh) belong to this group.
+[`relap7.sh`](../../tests/relap7.sh) run only their minimal smoke cases in this
+group and in `make check`: mesh reading, a steady tee, the three property
+baseline states, forward/reverse heated HEM equivalence, one sealed HEM
+transient, and the basic steady/transient RELAP pipe cases. The module-local
+property and momentum unit tests also remain enabled.
 
-The focused baseline checks are:
+Run `make check-th-extended` explicitly for the full regression suite, including
+PSBT and other independent benchmarks, junctions, pumps, heat structures,
+phase transitions, and mesh/time-step refinement sweeps. This target is not
+a dependency of `make check` or `make check-th` and can take hours. The scripts
+select these cases with `FEENOX_TH_EXTENDED=1`; without it they run only the
+smoke cases.
+
+The full baseline checks include:
 
  * [`thermal-hydraulics-state.fee`](../../tests/thermal-hydraulics-state.fee):
    density and enthalpy against IAPWS R7-97(2012), table 5, at (3 MPa, 300 K),

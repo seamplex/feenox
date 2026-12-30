@@ -48,8 +48,9 @@ make -C ../../src check-thermal-hydraulics-properties
 python3 if97-audit.py results/profiles
 ```
 
-`tests/thermal_hydraulics.sh` invokes this same `check.sh`, so relocation
-does not remove the benchmark from the existing regression suite.
+`make check-th-extended` invokes this same `check.sh` through
+`tests/thermal_hydraulics.sh`. The benchmark is not run by `make check`
+or the minimal `make check-th` suite.
 Scripts also work from other working directories. The regression and
 uncertainty scripts default to the repository's `src/feenox`; an explicit
 executable argument or `FEENOX` environment variable overrides it.

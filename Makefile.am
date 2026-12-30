@@ -170,9 +170,14 @@ check-mechanical:
 	@echo "Running mechanical tests"
 	@$(MAKE) check TESTS="$(TESTS_mechanical)"
 
+.PHONY: check-th check-th-extended
 check-th:
-	@echo "Running thermal-hydraulic tests"
+	@echo "Running minimal thermal-hydraulic tests"
 	@$(MAKE) check TESTS="$(TESTS_thermal_hydraulics)"
+
+check-th-extended:
+	@echo "Running extended thermal-hydraulic tests (including refinement sweeps)"
+	@FEENOX_TH_EXTENDED=1 $(MAKE) check TESTS="$(TESTS_thermal_hydraulics)"
 
 check-ldef:
 	@echo "Running mechanical tests"

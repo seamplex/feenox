@@ -12,6 +12,11 @@ fi
 checkpde thermal_hydraulics
 checkgmsh
 
+case "${FEENOX_TH_EXTENDED:-0}" in
+  0|1) ;;
+  *) echo "FEENOX_TH_EXTENDED must be 0 or 1" >&2; exit 1 ;;
+esac
+
 if [ ! -e ${dir}/relap7-pipe.msh ]; then
   gmsh -v 0 -1 ${dir}/relap7-pipe.geo || exit $?
 fi
@@ -23,6 +28,10 @@ answer1 relap7-heated-pipe.fee 0 "559.801 563.061 25373.5 0.293423"
 exitifwrong $?
 answer1 relap7-heated-pipe.fee 10 "559.801 563.061 25373.5 0.293423"
 exitifwrong $?
+
+if [ "${FEENOX_TH_EXTENDED:-0}" = 0 ]; then
+  exit 0
+fi
 
 gmsh -v 0 -1 ${dir}/relap7-two-pipes.geo || exit $?
 gmsh -v 0 -1 -setnumber ReverseFlow 1 ${dir}/relap7-two-pipes.geo -o ${dir}/relap7-two-pipes-reverse.msh || exit $?

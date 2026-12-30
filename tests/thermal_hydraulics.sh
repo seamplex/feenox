@@ -12,15 +12,33 @@ fi
 checkpde thermal_hydraulics
 checkgmsh
 
+case "${FEENOX_TH_EXTENDED:-0}" in
+  0|1) ;;
+  *) echo "FEENOX_TH_EXTENDED must be 0 or 1" >&2; exit 1 ;;
+esac
+
+# PETSc renamed -ts_max_reject in version 3.25.
+ts_reject_option=$("${feenox}" --versions | awk '
+  /^PETSc version/ {
+    for (i=1; i<=NF; i++) if ($i ~ /^[0-9]+\.[0-9]+\.[0-9]+/) {
+      split($i, v, ".")
+      print (v[1]>3 || (v[1]==3 && v[2]>=25)) \
+        ? "--ts_max_step_rejections=0" : "--ts_max_reject=0"
+      exit
+    }
+  }
+')
+if [ -z "${ts_reject_option}" ]; then
+  echo "Cannot determine PETSc version" >&2
+  exit 1
+fi
+
 if [ ! -e ${dir}/thermal-hydraulics-tee.msh ]; then
   gmsh -v 0 -1 ${dir}/thermal-hydraulics-tee.geo || exit $?
 fi
 
 if [ ! -e ${dir}/relap7-pipe.msh ]; then
   gmsh -v 0 -1 ${dir}/relap7-pipe.geo || exit $?
-fi
-if [ ! -e ${dir}/thermal-hydraulics-hem-heated.msh ]; then
-  gmsh -v 0 -1 ${dir}/thermal-hydraulics-hem-heated.geo || exit $?
 fi
 answerzero thermal-hydraulics-read-mesh.fee 1e-4
 exitifwrong $?
@@ -55,6 +73,34 @@ checkhem() {
     END {exit (bad || n!=6 || m!=6)}
   ' || exit 1
 }
+checkheminventory() {
+  echo "Checking sealed transient HEM: $*"
+  result=$(${feenox} "${dir}/thermal-hydraulics-hem-inventory.fee" "$@" --options_left=0) || exit $?
+  printf '%s\n' "${result}" | awk -v crossing="${crossing}" '
+    function numeric(x) {return x ~ /^[+-]?([0-9]+[.]?[0-9]*|[.][0-9]+)([eE][+-]?[0-9]+)?$/}
+    {for(i=1;i<=NF;i++) if(!numeric($i)) bad=1}
+    NR==1 {if(NF!=1 || $1<0 || $1>2e-6) bad=1; next}
+    NR==2 {
+      if(NF!=4 || $1<0 || $1>1 || $2<0 || $2>1 || $3<611.213 || $3>16529200 || $4<273.15 || $4>1073.15) bad=1
+      if(crossing=="liquid-mixture" && !($1==0 && $2>1e-8 && $2<1)) bad=1
+      if(crossing=="mixture-liquid" && !($1>1e-8 && $1<1 && $2==0)) bad=1
+      if(crossing=="vapor-mixture" && !($1==1 && $2>0 && $2<1-1e-8)) bad=1
+      if(crossing=="mixture-vapor" && !($1>0 && $1<1-1e-8 && $2==1)) bad=1
+    }
+    END {exit (bad || NR!=2)}
+  ' || { echo "HEM inventory or crossing error: ${result}"; exit 1; }
+}
+if [ "${FEENOX_TH_EXTENDED:-0}" = 0 ]; then
+  checkhem inlet outlet "T=400 mdot=0.3" 1e6 "f=0.02 q=2e6"
+  checkhem outlet inlet "T=400 mdot=0.3" 1e6 "f=0.02 q=2e6"
+  crossing=none
+  checkheminventory 1e6 1.5e6
+  exit 0
+fi
+
+if [ ! -e ${dir}/thermal-hydraulics-hem-heated.msh ]; then
+  gmsh -v 0 -1 ${dir}/thermal-hydraulics-hem-heated.geo || exit $?
+fi
 for ends in "inlet outlet" "outlet inlet"; do
   # Boundary flow is positive into the domain, independently of element order.
   set -- ${ends}
@@ -483,7 +529,7 @@ checkhemteeoutput() {
 checkhemteetransient() {
   echo "Checking transient ideal HEM tee: $*"
   result=$(${feenox} "${dir}/thermal-hydraulics-hem-tee-transient.fee" "$@" \
-    --ts_type=beuler --ts_adapt_type=none --ts_max_step_rejections=0) || exit $?
+    --ts_type=beuler --ts_adapt_type=none "${ts_reject_option}") || exit $?
   printf '%s\n' "${result}" | checkhemteeoutput \
     || { echo "HEM tee startup, storage, conservation or phase error: ${result}"; exit 1; }
 }
@@ -629,7 +675,7 @@ checkhemteerefinement() {
             "${tee_mode}" "${tee_base}" "${tee_base}" "${tee_jump}" "${tee_heat}" "${tee_mesh}" \
             "${tee_orientation}" unused=0 "${bc1}" "${bc2}" "${bcout}" \
             "${cells}" "${timestep}" "${tee_refinement_end}" "${tee_sample_interval}" \
-            --ts_type=beuler --ts_adapt_type=none --ts_max_step_rejections=0 \
+            --ts_type=beuler --ts_adapt_type=none "${ts_reject_option}" \
             --snes_linesearch_max_it=10 --snes_max_it=200) || exit $?
           history=$(printf '%s\n' "${result}" | checkhemteeoutput) \
             || { echo "HEM tee-refinement balance or response error: ${result}" >&2; exit 1; }
@@ -795,7 +841,7 @@ checkhemparalleltransient() {
   transient=$(${feenox} "${dir}/thermal-hydraulics-hem-parallel-transient.fee" "${parallel_mesh}" \
     "${orientation}" "${direction}" "$1" "$2" "$3" "$4" "$5" "$6" "$7" \
     "${entering}" "${leaving}" "${duration}" --ts_type=beuler --ts_adapt_type=none \
-    --ts_max_step_rejections=0) || exit $?
+    "${ts_reject_option}") || exit $?
   settled=$(${feenox} "${dir}/thermal-hydraulics-hem-parallel.fee" "${parallel_mesh}" "${orientation}" \
     "${direction}" "($1+$5)" "($2+$7)" "$3" "$4" "${entering}" "${leaving}" unused=0 "(2000+$6)") || exit $?
   printf '%s\nEND_TRANSIENT\n%s\n' "${transient}" "${settled}" | awk \
@@ -874,7 +920,7 @@ checkhemnetworkrefinement() {
   result=$(${feenox} "${dir}/thermal-hydraulics-hem-parallel-transient.fee" "${network_mesh}" \
     "${network_orientation}" "${network_direction}" 1.5e6 1 "${network_heat}" 0 0 0 0 \
     "${entering}" "${leaving}" 1 "$1" "$2" --ts_type=beuler --ts_adapt_type=none \
-    --ts_max_step_rejections=0) || exit $?
+    "${ts_reject_option}") || exit $?
   printf '%s\n' "${result}" | awk -v change="${expected_change}" '
     function numeric(x) {return x ~ /^[+-]?([0-9]+[.]?[0-9]*|[.][0-9]+)([eE][+-]?[0-9]+)?$/}
     {for(i=1;i<=NF;i++) if(!numeric($i)) bad=1}
@@ -1136,7 +1182,7 @@ for configuration in "1 1 0 inlet outlet" "(0-1) (0-1) 1 outlet inlet"; do
             "${phase_mesh}" "${network_orientation}" "${network_direction}" "${phase_base}" \
             1 "${phase_heat}" 0 0 0 0 "${entering}" "${leaving}" "${phase_end}" \
             "${cells}" "${timestep}" "${timestep}" --ts_type=beuler --ts_adapt_type=none \
-            --ts_max_step_rejections=0 --snes_linesearch_max_it=10 --snes_max_it=200) || exit $?
+            "${ts_reject_option}" --snes_linesearch_max_it=10 --snes_max_it=200) || exit $?
           history=$(printf '%s\n' "${result}" | checkhemphaseoutput) \
             || { echo "HEM phase-front balance or response error: ${result}" >&2; exit 1; }
           printf '%s\n' "${history}" | awk -v level="${level}" '{print level, $0}'
@@ -1275,23 +1321,6 @@ for source in 1e6 -1e6; do
   exitifwrong $?
 done
 
-checkheminventory() {
-  echo "Checking sealed transient HEM: $*"
-  result=$(${feenox} "${dir}/thermal-hydraulics-hem-inventory.fee" "$@" --options_left=0) || exit $?
-  printf '%s\n' "${result}" | awk -v crossing="${crossing}" '
-    function numeric(x) {return x ~ /^[+-]?([0-9]+[.]?[0-9]*|[.][0-9]+)([eE][+-]?[0-9]+)?$/}
-    {for(i=1;i<=NF;i++) if(!numeric($i)) bad=1}
-    NR==1 {if(NF!=1 || $1<0 || $1>2e-6) bad=1; next}
-    NR==2 {
-      if(NF!=4 || $1<0 || $1>1 || $2<0 || $2>1 || $3<611.213 || $3>16529200 || $4<273.15 || $4>1073.15) bad=1
-      if(crossing=="liquid-mixture" && !($1==0 && $2>1e-8 && $2<1)) bad=1
-      if(crossing=="mixture-liquid" && !($1>1e-8 && $1<1 && $2==0)) bad=1
-      if(crossing=="vapor-mixture" && !($1==1 && $2>0 && $2<1-1e-8)) bad=1
-      if(crossing=="mixture-vapor" && !($1>0 && $1<1-1e-8 && $2==1)) bad=1
-    }
-    END {exit (bad || NR!=2)}
-  ' || { echo "HEM inventory or crossing error: ${result}"; exit 1; }
-}
 crossing=none
 for source in 1e6 "(0-1e6)" 0; do
   checkheminventory "${source}" 1.5e6
@@ -1433,7 +1462,7 @@ checkhemphasefront() {
   shift 2
   result=$(${feenox} "${dir}/thermal-hydraulics-hem-phase-front.fee" "$@" 0 unused=0 "${phase_base}" \
     "${cells}" "${phase_mesh}" "${timestep}" 0.8 "${phase_length}" "${phase_saturation}" \
-    --ts_type=beuler --ts_adapt_type=none --ts_max_step_rejections=0) || exit $?
+    --ts_type=beuler --ts_adapt_type=none "${ts_reject_option}") || exit $?
   printf '%s\n' "${result}" | awk -v base="${phase_base}" -v sat="${phase_saturation}" '
     function numeric(x) {return x ~ /^[+-]?([0-9]+[.]?[0-9]*|[.][0-9]+)([eE][+-]?[0-9]+)?$/}
     {for(i=1;i<=NF;i++) if(!numeric($i)) bad=1}
